@@ -52,6 +52,39 @@ function fmtNum(n, dec = 0) {
   });
 }
 
+function fmtMass(n) {
+  const rounded = Math.round((Number(n) || 0) * 10) / 10;
+  const isInt = Math.abs(rounded - Math.round(rounded)) < 0.05;
+  return fmtNum(rounded, isInt ? 0 : 1);
+}
+
+function rackGroupKey(loc) {
+  const gk = loc.group_key || '';
+  if (gk.startsWith('CANT')) return gk;
+  return `${loc.row_code || loc.row_line || ''}::${loc.bay}`;
+}
+
+function computeRackStoredSummary(levels) {
+  const sorted = levels.slice().sort((a, b) => a.tier - b.tier);
+  const total = Math.round(sorted.reduce((acc, l) => acc + (Number(l.active_mass_kg) || 0), 0) * 10) / 10;
+  const isFloorOnly = sorted.length === 1 && /Floor-Only/i.test(sorted[0].tier_level || '');
+  if (isFloorOnly) {
+    return {
+      total,
+      formula: `${fmtMass(total)} kg stored`,
+    };
+  }
+  const parts = sorted.map((l) => {
+    const isFloorDirect = /Floor-Direct/i.test(l.tier_level || '');
+    const lbl = isFloorDirect ? `L${l.tier} (floor)` : `L${l.tier}`;
+    return `${lbl} ${fmtMass(l.active_mass_kg)}`;
+  });
+  return {
+    total,
+    formula: `${parts.join(' + ')} = ${fmtMass(total)} kg stored`,
+  };
+}
+
 function escapeHtml(s) {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -173,7 +206,7 @@ function render2D() {
     },
     {
       cls: 'zone-z2',
-      title: 'Zone 2 (Green) — Selective Racking (Z2R1–Z2R6 · 3.3×1.2 m · 2-Tier · 3,000 mm Frame · 750 kg/lvl PE-Safe)',
+      title: 'Zone 2 (Green) — Selective Racking (Z2R1–Z2R6 · 3.3×1.2 m · 2-Tier · 3,000 mm Frame · 750 kg/lvl)',
       rows: ['Z2R1', 'Z2R2', 'Z2R3', 'Z2R4', 'Z2R5', 'Z2R6'],
     },
     {
@@ -184,7 +217,7 @@ function render2D() {
     },
     {
       cls: 'zone-z4',
-      title: 'Zone 4 (Purple) — NE Wall Fixed Cantilever (CANT1–CANT3 · 5.55×1.15×3.0 m · 3-Tier · PE Flag)',
+      title: 'Zone 4 (Purple) — NE Wall Fixed Cantilever (CANT1–CANT3 · 5.55×1.15×3.0 m · 3-Tier · Floor check pending: confirm with PE before loading)',
       rows: [],
       cantSpecial: true,
     },
@@ -222,11 +255,12 @@ function render2D() {
 
       for (const b of bayKeys) {
         const levels = bays[b].slice().sort((x, y) => y.tier - x.tier);
+        const baySum = computeRackStoredSummary(levels);
         html += `<div class="bay-col"><div class="bay-col-title">R${String(b).padStart(2, '0')}</div>`;
         for (const loc of levels) {
           html += renderLevelCard(loc, skuMap);
         }
-        html += `</div>`;
+        html += `<div class="bay-total">${escapeHtml(baySum.formula)}</div></div>`;
       }
       html += `</div></div>`;
     }
@@ -234,9 +268,10 @@ function render2D() {
       html += `<div class="bays-strip">`;
       const hwyFloors = specialGroups['HWY-FLOOR'].slice().sort((a, b) => a.bay - b.bay);
       for (const loc of hwyFloors) {
+        const baySum = computeRackStoredSummary([loc]);
         html += `<div class="bay-col" style="min-width:165px"><div class="bay-col-title">${escapeHtml(loc.row_code || loc.location_id)} (Zone 3B)</div>`;
         html += renderLevelCard(loc, skuMap);
-        html += `</div>`;
+        html += `<div class="bay-total">${escapeHtml(baySum.formula)}</div></div>`;
       }
       html += `</div>`;
     }
@@ -244,9 +279,10 @@ function render2D() {
       html += `<div class="bays-strip">`;
       for (const gKey of ['CANT1', 'CANT2', 'CANT3']) {
         const levels = specialGroups[gKey].slice().sort((x, y) => y.tier - x.tier);
-        html += `<div class="bay-col" style="min-width:145px"><div class="bay-col-title">${gKey} (3-Tier)</div>`;
+        const baySum = computeRackStoredSummary(levels);
+        html += `<div class="bay-col" style="min-width:165px"><div class="bay-col-title">${gKey} (3-Tier)</div>`;
         for (const loc of levels) html += renderLevelCard(loc, skuMap);
-        html += `</div>`;
+        html += `<div class="bay-total">${escapeHtml(baySum.formula)}</div></div>`;
       }
       html += `</div>`;
     }
@@ -282,7 +318,8 @@ function renderLevelCard(loc, skuMap) {
     slotsHtml = s1Html + s2Html;
   }
 
-  const tierShort = `L${loc.tier}`;
+  const isFloorDirect = /Floor-Direct/i.test(loc.tier_level || '');
+  const tierShort = isFloorDirect ? `L${loc.tier} (floor)` : `L${loc.tier}`;
   return `<div class="level-card ${selected ? 'selected' : ''} ${matched ? '' : 'dimmed'}" data-loc-id="${escapeHtml(loc.location_id)}">
     <div class="level-top"><span class="level-tier">${tierShort}</span><span class="level-mode">${escapeHtml(loc.slot_mode)}</span></div>
     <div class="slots-row">${slotsHtml}</div>
@@ -327,12 +364,17 @@ function renderInspector() {
     </div>`;
   };
 
+  const locGroupKey = rackGroupKey(loc);
+  const rackSiblings = d.locations.filter((l) => rackGroupKey(l) === locGroupKey);
+  const rackSum = computeRackStoredSummary(rackSiblings);
+
   els.inspBody.innerHTML = `
     <div class="insp-grid">
       <div class="insp-kv"><span>Zone &amp; Row</span><strong>${escapeHtml(loc.zone)} · ${escapeHtml(loc.row_line)}</strong></div>
       <div class="insp-kv"><span>Rack Type</span><strong>${escapeHtml(loc.rack_type)}</strong></div>
       <div class="insp-kv"><span>Active Load / SWL</span><strong>${fmtNum(loc.active_mass_kg, 1)} / ${fmtNum(loc.level_swl_kg)} kg</strong></div>
       <div class="insp-kv"><span>SWL Margin</span><strong class="${loc.level_swl_kg - loc.active_mass_kg < 0 ? 'accent-red' : 'accent-green'}">${fmtNum(loc.level_swl_kg - loc.active_mass_kg, 1)} kg</strong></div>
+      <div class="insp-kv insp-kv-wide"><span>Rack Total Stored</span><strong>${escapeHtml(rackSum.formula)}</strong></div>
       <div class="insp-kv"><span>Frame / L1 Clear</span><strong>${loc.frame_height_mm} mm / ${loc.l1_clear_mm} mm</strong></div>
       <div class="insp-kv"><span>Slots (Strict / Cap)</span><strong>${loc.active_strict_slots} / ${loc.slot_cap} (Phys ${loc.active_phys_slots})</strong></div>
     </div>
