@@ -26,7 +26,7 @@ html[data-theme="dark"] {
   --blue: #2563eb;
   --magenta: #c026d3;
   --yellow: #eab308;
-  --cant: #10b981;
+  --cant: #9333ea;
   --hwy: #06b6d4;
 }
 
@@ -230,11 +230,13 @@ body {
 }
 .legend-bar span { display: inline-flex; align-items: center; gap: 6px; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.sw-z1 { background: #ea580c; }
+.sw-z2 { background: #16a34a; }
 .sw-2x1 { background: #2563eb; }
 .sw-span { background: #7c3aed; }
-.sw-fl3 { background: #ca8a04; }
-.sw-cant { background: #059669; }
-.sw-hwy { background: #0891b2; }
+.sw-fl3 { background: #2563eb; }
+.sw-cant { background: #9333ea; }
+.sw-hwy { background: #0284c7; }
 .sw-spare { background: var(--empty-bg); border: 1px dashed var(--empty-border); }
 
 .highway-banner {
@@ -256,10 +258,15 @@ body {
 .rack-grid-root { display: flex; flex-direction: column; gap: 16px; }
 .zone-section {
   border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
   border-radius: 10px;
   padding: 10px 12px;
   background: var(--zone-bg);
 }
+.zone-section.zone-z1 { border-left-color: #ea580c; }
+.zone-section.zone-z2 { border-left-color: #16a34a; }
+.zone-section.zone-z3 { border-left-color: #2563eb; }
+.zone-section.zone-z4 { border-left-color: #9333ea; }
 .zone-title {
   font-weight: 700;
   font-size: 13px;

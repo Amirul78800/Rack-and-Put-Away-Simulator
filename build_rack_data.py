@@ -19,7 +19,7 @@ def parse_layout_coords(loc: dict) -> dict:
         row_n = int(m.group(1))
         return {
             "group_key": "HWY-FLOOR",
-            "group_label": "Zone 3 · Highway Floor (Z3R4/Z3R5)",
+            "group_label": "Zone 3B · Highway Floor (Z3R4/Z3R5)",
             "zone_num": 3,
             "row_code": f"Z3R{row_n}",
             "bay": 1 if row_n == 4 else 2,
@@ -30,8 +30,8 @@ def parse_layout_coords(loc: dict) -> dict:
         c_num = int(m.group(1))
         return {
             "group_key": f"CANT{c_num}",
-            "group_label": f"Zone 3 · Cantilever Set {c_num}",
-            "zone_num": 3,
+            "group_label": f"Zone 4 · Cantilever Set {c_num}",
+            "zone_num": 4,
             "row_code": f"CANT{c_num}",
             "bay": c_num,
             "tier": int(m.group(2)),
@@ -126,7 +126,7 @@ def main() -> None:
 
     out = {
         "meta": {
-            "title": "Level 2 Area 3 — 5D Raw Material Racking Plan (Rev 01.17)",
+            "title": "Level 2 Area 3 — 5D Raw Material Racking Plan (Rev 02.0)",
             "audit_baseline": val["totals"],
             "pnm_kits": [
                 {"code": code, "name": name, "sku_count": len(data["pnm_boms"][name])}

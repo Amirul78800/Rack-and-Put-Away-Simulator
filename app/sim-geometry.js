@@ -82,39 +82,39 @@ export const COLUMNS_POS = (() => {
   return cols;
 })();
 
-const BLUE = 0x2563eb;
-const MAGENTA = 0xc026d3;
+const ZONE1_ORANGE = 0xea580c;
+const ZONE2_GREEN = 0x16a34a;
 
 // Vertical (North -> South) rack rows facing a vertical aisle. faceX = direction from vehicle to rack.
 export const VERTICAL_ROWS = {
-  Z1R1: { x: 1.70, aisleKey: 'aisle1', faceX: -1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: BLUE },
-  Z1R2: { x: 7.27, aisleKey: 'aisle1', faceX: 1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: BLUE },
-  Z1R3: { x: 9.67, aisleKey: 'aisle2', faceX: -1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: BLUE },
-  Z1R4: { x: 17.47, aisleKey: 'aisle2', faceX: 1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: BLUE },
-  Z1R5: { x: 19.87, aisleKey: 'aisle3', faceX: -1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: BLUE },
-  Z1R6: { x: 27.67, aisleKey: 'aisle3', faceX: 1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: BLUE },
-  Z2R1: { x: 30.07, aisleKey: 'aisle4', faceX: -1, len: 3.3, dep: 1.2, kind: 'selective', colorHex: MAGENTA },
-  Z2R2: { x: 37.87, aisleKey: 'aisle4', faceX: 1, len: 3.3, dep: 1.2, kind: 'selective', colorHex: MAGENTA },
-  Z2R3: { x: 40.27, aisleKey: 'aisle5', faceX: -1, len: 3.3, dep: 1.2, kind: 'selective', colorHex: MAGENTA },
-  Z2R4: { x: 48.07, aisleKey: 'aisle5', faceX: 1, len: 3.3, dep: 1.2, kind: 'selective', colorHex: MAGENTA },
+  Z1R1: { x: 1.70, aisleKey: 'aisle1', faceX: -1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: ZONE1_ORANGE },
+  Z1R2: { x: 7.27, aisleKey: 'aisle1', faceX: 1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: ZONE1_ORANGE },
+  Z1R3: { x: 9.67, aisleKey: 'aisle2', faceX: -1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: ZONE1_ORANGE },
+  Z1R4: { x: 17.47, aisleKey: 'aisle2', faceX: 1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: ZONE1_ORANGE },
+  Z1R5: { x: 19.87, aisleKey: 'aisle3', faceX: -1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: ZONE1_ORANGE },
+  Z1R6: { x: 27.67, aisleKey: 'aisle3', faceX: 1, len: 2.7, dep: 1.2, kind: 'selective', colorHex: ZONE1_ORANGE },
+  Z2R1: { x: 30.07, aisleKey: 'aisle4', faceX: -1, len: 3.3, dep: 1.2, kind: 'selective', colorHex: ZONE2_GREEN },
+  Z2R2: { x: 37.87, aisleKey: 'aisle4', faceX: 1, len: 3.3, dep: 1.2, kind: 'selective', colorHex: ZONE2_GREEN },
+  Z2R3: { x: 40.27, aisleKey: 'aisle5', faceX: -1, len: 3.3, dep: 1.2, kind: 'selective', colorHex: ZONE2_GREEN },
+  Z2R4: { x: 48.07, aisleKey: 'aisle5', faceX: 1, len: 3.3, dep: 1.2, kind: 'selective', colorHex: ZONE2_GREEN },
   Z3R1: { x: 50.54, aisleKey: 'aisle6', faceX: -1, len: 4.0, dep: 1.5, kind: 'floor' },
   Z3R2: { x: 58.24, aisleKey: 'aisle6', faceX: 1, len: 4.0, dep: 1.5, kind: 'floor' },
 };
 
 // South-wall horizontal rows (2 bays along X) closing the South end of their aisle; vehicles face South.
 export const SOUTH_ROWS = {
-  Z1R8: { cx: AISLE_X.aisle2, aisleKey: 'aisle2', len: 2.7, dep: 1.2, colorHex: BLUE },
-  Z1R9: { cx: AISLE_X.aisle3, aisleKey: 'aisle3', len: 2.7, dep: 1.2, colorHex: BLUE },
-  Z2R5: { cx: AISLE_X.aisle4, aisleKey: 'aisle4', len: 3.3, dep: 1.2, colorHex: MAGENTA },
-  Z2R6: { cx: AISLE_X.aisle5, aisleKey: 'aisle5', len: 3.3, dep: 1.2, colorHex: MAGENTA },
+  Z1R8: { cx: AISLE_X.aisle2, aisleKey: 'aisle2', len: 2.7, dep: 1.2, colorHex: ZONE1_ORANGE },
+  Z1R9: { cx: AISLE_X.aisle3, aisleKey: 'aisle3', len: 2.7, dep: 1.2, colorHex: ZONE1_ORANGE },
+  Z2R5: { cx: AISLE_X.aisle4, aisleKey: 'aisle4', len: 3.3, dep: 1.2, colorHex: ZONE2_GREEN },
+  Z2R6: { cx: AISLE_X.aisle5, aisleKey: 'aisle5', len: 3.3, dep: 1.2, colorHex: ZONE2_GREEN },
 };
 
 // North-wall (Highway side) bays served from the Highway wall lane; vehicles face North.
 // CANT access points keep the 6.1 m Unistrut fork-transfer footprint (5.12 m scaled) West of the
 // SHUTTER_CLEAR_M keep-clear zone (CANT3 bundle East end <= 64.3 - 4.0 = 60.3).
 export const NORTH_BAYS = {
-  'Z1R7:1': { key: 'Z1R7-R01', x: 3.9, z: 1.8, len: 2.7, dep: 1.2, accessX: 3.9, accessZ: HWY_WALL_Z, kind: 'selective', colorHex: BLUE },
-  'Z1R7:2': { key: 'Z1R7-R02', x: 6.75, z: 1.8, len: 2.7, dep: 1.2, accessX: 6.75, accessZ: HWY_WALL_Z, kind: 'selective', colorHex: BLUE },
+  'Z1R7:1': { key: 'Z1R7-R01', x: 3.9, z: 1.8, len: 2.7, dep: 1.2, accessX: 3.9, accessZ: HWY_WALL_Z, kind: 'selective', colorHex: ZONE1_ORANGE },
+  'Z1R7:2': { key: 'Z1R7-R02', x: 6.75, z: 1.8, len: 2.7, dep: 1.2, accessX: 6.75, accessZ: HWY_WALL_Z, kind: 'selective', colorHex: ZONE1_ORANGE },
   Z3R4: { key: 'Z3R4-R01', x: 22.35, z: 2.0, len: 5.8, dep: 2.1, accessX: 22.35, accessZ: HWY_WALL_Z, kind: 'floor' },
   Z3R5: { key: 'Z3R5-R01', x: 34.0, z: 1.8, len: 7.5, dep: 1.2, accessX: 34.0, accessZ: HWY_WALL_Z, kind: 'floor' },
   CANT1: { key: 'CANT1', x: 46.61, z: 1.445, len: 5.55, dep: 1.15, accessX: 46.61, accessZ: CANT_ACCESS_Z, kind: 'cant' },

@@ -9,7 +9,7 @@ const state = {
   search: '',
   kit: 'all',
   statusFilter: 'all',
-  colorMode: 'mode',
+  colorMode: 'zone',
   selectedLocId: 'Z1R2-R01-L1',
   data: null,
   three: null,
@@ -75,11 +75,17 @@ function modeColor(loc) {
     if ((s1 && s1.reorder_alert) || (s2 && s2.reorder_alert)) return '#ef4444';
     return loc.active_units < loc.units_on_level ? '#f59e0b' : '#22c55e';
   }
+  if (state.colorMode === 'zone') {
+    if (loc.zone === 'Zone 1' || loc.zone_num === 1) return '#ea580c';
+    if (loc.zone === 'Zone 2' || loc.zone_num === 2) return '#16a34a';
+    if (loc.zone === 'Zone 4' || loc.zone_num === 4 || loc.slot_mode === 'CANT') return '#9333ea';
+    return '#2563eb';
+  }
   switch (loc.slot_mode) {
     case 'SPAN': return '#7c3aed';
-    case 'FL3': return '#ca8a04';
-    case 'CANT': return '#059669';
-    case 'HWY': return '#0891b2';
+    case 'FL3': return '#2563eb';
+    case 'CANT': return '#9333ea';
+    case 'HWY': return '#0284c7';
     case '1+SP': return '#0284c7';
     default: return '#2563eb';
   }
@@ -112,7 +118,8 @@ function matchesLocation(loc, skuMap) {
     case 'spare': return loc.active_units === 0;
     case 'span': return loc.slot_mode === 'SPAN';
     case 'heavy': return loc.active_mass_kg >= 1500 || loc.level_swl_kg >= 2000;
-    case 'floor': return ['FL3', 'CANT', 'HWY'].includes(loc.slot_mode);
+    case 'floor': return ['FL3', 'HWY'].includes(loc.slot_mode);
+    case 'cant': return loc.zone === 'Zone 4' || loc.slot_mode === 'CANT';
     case 'alert': {
       const s1 = skuMap[loc.slot1_tag];
       const s2 = skuMap[loc.slot2_tag];
@@ -157,29 +164,38 @@ function render2D() {
   const d = state.data;
   const skuMap = Object.fromEntries(d.skus.map((s) => [s.tag, s]));
 
-  // Organize into Zone 1 (Z1R1..Z1R9), Zone 2 (Z2R1..Z2R6), Zone 3 (Z3R1..Z3R2, Z3R4..Z3R5, CANT1..CANT3)
+  // Organize into Zone 1 (Orange), Zone 2 (Green), Zone 3A/3B Floor (Blue), Zone 4 Cantilever (Purple)
   const zones = [
     {
-      title: 'Zone 1 — Blue Selective Racking (2.7×1.2 m · 2-Tier · 3,000 mm Frame · Z1R2 L2-Only)',
+      cls: 'zone-z1',
+      title: 'Zone 1 (Orange) — Selective Racking (Z1R1–Z1R9 · 2.7×1.2 m · 2-Tier · 3,000 mm Frame · Z1R2 L2-Only)',
       rows: ['Z1R1', 'Z1R7', 'Z1R2', 'Z1R3', 'Z1R8', 'Z1R4', 'Z1R5', 'Z1R6', 'Z1R9'],
     },
     {
-      title: 'Zone 2 — Green CAD / Magenta Selective Racking (3.3×1.2 m · 2-Tier · 3,000 mm Frame · 750 kg/lvl PE-Safe)',
+      cls: 'zone-z2',
+      title: 'Zone 2 (Green) — Selective Racking (Z2R1–Z2R6 · 3.3×1.2 m · 2-Tier · 3,000 mm Frame · 750 kg/lvl PE-Safe)',
       rows: ['Z2R1', 'Z2R2', 'Z2R3', 'Z2R4', 'Z2R5', 'Z2R6'],
     },
     {
-      title: 'Zone 3 — Yellow Floor (Z3R1–Z3R2 · 4.0×1.5 m), Highway Floor (Z3R4–Z3R5) & NE Cantilever (CANT1–CANT3 · 3-Tier)',
+      cls: 'zone-z3',
+      title: 'Zone 3A & 3B (Blue) — Floor-Only (Z3R1–Z3R2 Aisle 6 · 4.0×1.5 m) & Highway Floor (Z3R4–Z3R5)',
       rows: ['Z3R1', 'Z3R2'],
-      special: true,
+      hwySpecial: true,
+    },
+    {
+      cls: 'zone-z4',
+      title: 'Zone 4 (Purple) — NE Wall Fixed Cantilever (CANT1–CANT3 · 5.55×1.15×3.0 m · 3-Tier · PE Flag)',
+      rows: [],
+      cantSpecial: true,
     },
   ];
 
   const byRow = {};
-  const zone3Groups = { CANT1: [], CANT2: [], CANT3: [], 'HWY-FLOOR': [] };
+  const specialGroups = { CANT1: [], CANT2: [], CANT3: [], 'HWY-FLOOR': [] };
   for (const loc of d.locations) {
     const gKey = loc.group_key || loc.row_code;
-    if (gKey in zone3Groups) {
-      zone3Groups[gKey].push(loc);
+    if (gKey in specialGroups) {
+      specialGroups[gKey].push(loc);
     } else if (gKey) {
       byRow[gKey] = byRow[gKey] || {};
       byRow[gKey][loc.bay] = byRow[gKey][loc.bay] || [];
@@ -189,7 +205,7 @@ function render2D() {
 
   let html = '';
   for (const z of zones) {
-    html += `<div class="zone-section"><div class="zone-title"><span>${escapeHtml(z.title)}</span></div>`;
+    html += `<div class="zone-section ${z.cls}"><div class="zone-title"><span>${escapeHtml(z.title)}</span></div>`;
     for (const rCode of z.rows || []) {
       const bays = byRow[rCode] || {};
       const bayKeys = Object.keys(bays).map(Number).sort((a, b) => a - b);
@@ -214,16 +230,20 @@ function render2D() {
       }
       html += `</div></div>`;
     }
-    if (z.special) {
+    if (z.hwySpecial) {
       html += `<div class="bays-strip">`;
-      const hwyFloors = zone3Groups['HWY-FLOOR'].slice().sort((a, b) => a.bay - b.bay);
+      const hwyFloors = specialGroups['HWY-FLOOR'].slice().sort((a, b) => a.bay - b.bay);
       for (const loc of hwyFloors) {
-        html += `<div class="bay-col" style="min-width:165px"><div class="bay-col-title">${escapeHtml(loc.row_code || loc.location_id)}</div>`;
+        html += `<div class="bay-col" style="min-width:165px"><div class="bay-col-title">${escapeHtml(loc.row_code || loc.location_id)} (Zone 3B)</div>`;
         html += renderLevelCard(loc, skuMap);
         html += `</div>`;
       }
+      html += `</div>`;
+    }
+    if (z.cantSpecial) {
+      html += `<div class="bays-strip">`;
       for (const gKey of ['CANT1', 'CANT2', 'CANT3']) {
-        const levels = zone3Groups[gKey].slice().sort((x, y) => y.tier - x.tier);
+        const levels = specialGroups[gKey].slice().sort((x, y) => y.tier - x.tier);
         html += `<div class="bay-col" style="min-width:145px"><div class="bay-col-title">${gKey} (3-Tier)</div>`;
         for (const loc of levels) html += renderLevelCard(loc, skuMap);
         html += `</div>`;
@@ -541,7 +561,7 @@ async function render3D() {
 async function ensureSimController() {
   if (simCtrl) return simCtrl;
   if (!simModulePromise) {
-    simModulePromise = import('/sim3d.js?v=11').then((mod) => {
+    simModulePromise = import('/sim3d.js?v=12').then((mod) => {
       simCtrl = mod.createSimulationController({
         container: document.getElementById('sim-container'),
         getData: () => state.data,

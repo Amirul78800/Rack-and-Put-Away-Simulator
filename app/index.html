@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 01.17)</title>
+  <title>Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 02.0)</title>
   <meta name="description" content="Interactive 2D floor map, rack-by-rack elevation, 3D warehouse visualizer, SWL capacity checker, and 5-day buffer burn-down connected live to OpenMES for Level 2 Area 3 (219 rack-levels, 496 slots, 58 SKUs)." />
   <meta name="keywords" content="warehouse rack visualizer, OpenMES, Level 2 Area 3, 5D buffer, pallet racking, SWL load capacity, cantilever racking, 3D warehouse map" />
   <meta name="author" content="Amirul" />
@@ -14,7 +14,7 @@
 
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Level 2 Area 3 Rack Visualizer" />
-  <meta property="og:title" content="Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 01.17)" />
+  <meta property="og:title" content="Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 02.0)" />
   <meta property="og:description" content="Live OpenMES-connected 2D/3D warehouse rack map covering 219 rack-levels, 496 pallet slots, SWL margins, SPAN locks, and 5-day consumption playback." />
   <meta property="og:url" content="https://rack.my-edu.my/" />
 
@@ -43,7 +43,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=11" />
+  <link rel="stylesheet" href="/styles.css?v=12" />
   <script type="importmap">
     {
       "imports": {
@@ -59,7 +59,7 @@
       <div class="brand-badge">L2A3</div>
       <div>
         <h1>Level 2 Area 3 — 5D Racking &amp; Putaway Visualizer</h1>
-        <p class="subtitle">Rev 01.17 · 219 Rack-Levels · 496 Slots · Live OpenMES Integration</p>
+        <p class="subtitle">Rev 02.0 · 219 Rack-Levels · 496 Slots · Live OpenMES Integration</p>
       </div>
     </div>
 
@@ -136,10 +136,12 @@
         <option value="spare">Spare / Empty Only</option>
         <option value="span">SPAN (&gt;1.2 m)</option>
         <option value="heavy">Heavy (&gt;1,500 kg)</option>
-        <option value="floor">Floor / Cantilever</option>
+        <option value="floor">Zone 3A/3B: Floor-Only</option>
+        <option value="cant">Zone 4: Cantilever</option>
         <option value="alert">Reorder Alert (&lt;=25%)</option>
       </select>
       <select id="color-mode">
+        <option value="zone">Color: Official Zone (Z1–Z4)</option>
         <option value="mode">Color: Slot / Rack Type</option>
         <option value="swl">Color: SWL Utilization %</option>
         <option value="fill">Color: Occupancy / Burn-Down</option>
@@ -152,17 +154,17 @@
       <!-- 2D VIEW -->
       <div id="view-2d" class="view-panel">
         <div class="legend-bar">
-          <span><i class="swatch sw-2x1"></i>2x1 Standard</span>
-          <span><i class="swatch sw-span"></i>SPAN (&gt;1.2m Locked)</span>
-          <span><i class="swatch sw-fl3"></i>Floor-Only (No L2)</span>
-          <span><i class="swatch sw-cant"></i>Cantilever 3-Tier</span>
-          <span><i class="swatch sw-hwy"></i>Highway Floor</span>
+          <span><i class="swatch sw-z1"></i>Zone 1 (Orange · Z1R1–9)</span>
+          <span><i class="swatch sw-z2"></i>Zone 2 (Green · Z2R1–6)</span>
+          <span><i class="swatch sw-fl3"></i>Zone 3A/3B Floor (Blue · Z3R1–2, Z3R4–5)</span>
+          <span><i class="swatch sw-cant"></i>Zone 4 Cantilever (Purple · CANT1–3)</span>
+          <span><i class="swatch sw-span"></i>SPAN Mode (&gt;1.2m)</span>
           <span><i class="swatch sw-spare"></i>Spare / Emptied</span>
         </div>
 
         <div class="highway-banner">
           <span>⬅ MAIN TRANSPORT HIGHWAY (Rack 01 End — Heavy Items &amp; Priority Pick Access)</span>
-          <span class="hwy-note">Z1R1–Z1R9 Blue 2.7×1.2m (Z1R2 L2-Only) · Z2R1–Z2R6 Green/Mag 3.3×1.2m · Z3R1–Z3R2 Floor 4.0×1.5m · Z3R4–Z3R5 Hwy · CANT1–3 NE</span>
+          <span class="hwy-note">Z1R1–Z1R9 Orange 2.7×1.2m (Z1R2 L2-Only) · Z2R1–Z2R6 Green 3.3×1.2m · Z3R1–Z3R2 &amp; Z3R4–Z3R5 Blue Floor · CANT1–3 Purple NE</span>
         </div>
 
         <div id="rack-grid-root" class="rack-grid-root"></div>
@@ -316,6 +318,6 @@
     </div>
   </div>
 
-  <script type="module" src="/app.js?v=11"></script>
+  <script type="module" src="/app.js?v=12"></script>
 </body>
 </html>

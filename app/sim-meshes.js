@@ -52,9 +52,9 @@ export function makeFloorStripeTexture() {
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = 'rgba(234, 179, 8, 0.14)';
+  ctx.fillStyle = 'rgba(37, 99, 235, 0.15)';
   ctx.fillRect(0, 0, 128, 128);
-  ctx.strokeStyle = 'rgba(234, 179, 8, 0.55)';
+  ctx.strokeStyle = 'rgba(37, 99, 235, 0.55)';
   ctx.lineWidth = 10;
   for (let i = -128; i < 256; i += 32) {
     ctx.beginPath();
@@ -62,7 +62,7 @@ export function makeFloorStripeTexture() {
     ctx.lineTo(i + 128, 128);
     ctx.stroke();
   }
-  ctx.strokeStyle = '#eab308';
+  ctx.strokeStyle = '#2563eb';
   ctx.lineWidth = 8;
   ctx.strokeRect(4, 4, 120, 120);
   const tex = new THREE.CanvasTexture(canvas);
@@ -523,10 +523,10 @@ export function buildStaticRacksFromData(sim, getData) {
 
     const rackGroup = new THREE.Group();
     const stripeTex = makeFloorStripeTexture();
-    const blueUpright = new THREE.MeshStandardMaterial({ color: 0x2563eb, metalness: 0.45, roughness: 0.45 });
-    const magUpright = new THREE.MeshStandardMaterial({ color: 0xc026d3, metalness: 0.45, roughness: 0.45 });
-    const beamMat = new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.35, roughness: 0.4 });
-    const cantMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, metalness: 0.45, roughness: 0.45 });
+    const orangeUpright = new THREE.MeshStandardMaterial({ color: 0xea580c, metalness: 0.45, roughness: 0.45 });
+    const greenUpright = new THREE.MeshStandardMaterial({ color: 0x16a34a, metalness: 0.45, roughness: 0.45 });
+    const beamMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.35, roughness: 0.4 });
+    const cantMat = new THREE.MeshStandardMaterial({ color: 0x9333ea, metalness: 0.45, roughness: 0.45 });
     const braceMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.5, roughness: 0.5 });
 
     for (const locs of baysMap.values()) {
@@ -579,7 +579,7 @@ export function buildStaticRacksFromData(sim, getData) {
         continue;
       }
 
-      const upMat = pose.colorHex === 0xc026d3 ? magUpright : blueUpright;
+      const upMat = pose.colorHex === 0x16a34a ? greenUpright : orangeUpright;
       const frameH = (sample.frame_height_mm || 2700) / 1000 + 0.25;
       const beamY = 1.85;
       const hx = wX / 2 - 0.05;

@@ -1,4 +1,4 @@
-// CAD-Accurate 3D Warehouse Simulation Engine (Level 2 Area 3 — v10.1 Rev 01.17 + Motorized Skates)
+// CAD-Accurate 3D Warehouse Simulation Engine (Level 2 Area 3 — v12 Rev 02.0 + Motorized Skates)
 // Dynamically imported when the "3D Simulation" tab is activated.
 import * as geom from './sim-geometry.js';
 export * from './sim-geometry.js';
