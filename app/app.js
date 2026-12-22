@@ -10,7 +10,7 @@ const state = {
   kit: 'all',
   statusFilter: 'all',
   colorMode: 'mode',
-  selectedLocId: 'R02-R01-L1',
+  selectedLocId: 'Z1R2-R01-L1',
   data: null,
   three: null,
 };
@@ -157,61 +157,72 @@ function render2D() {
   const d = state.data;
   const skuMap = Object.fromEntries(d.skus.map((s) => [s.tag, s]));
 
-  // Organize into Zone 1 (Rows 1..6), Zone 2 (Rows 7..12), Zone 3 (Cantilever + Highway Floor)
+  // Organize into Zone 1 (Z1R1..Z1R9), Zone 2 (Z2R1..Z2R6), Zone 3 (Z3R1..Z3R2, Z3R4..Z3R5, CANT1..CANT3)
   const zones = [
-    { title: 'Zone 1 — Blue Selective Racking (2.7×1.2 m · 2-Tier · 2,700 mm Frame)', rows: [1, 2, 3, 4, 5, 6] },
-    { title: 'Zone 2 — Magenta Selective (Rows 7–10 · 3.3×1.2 m) & Yellow Floor (Rows 11–12 · 4.0×1.5 m)', rows: [7, 8, 9, 10, 11, 12] },
-    { title: 'Zone 3 — Yellow Highway Floor Bays & Green 6.1 m Cantilever (3-Tier)', special: true },
+    {
+      title: 'Zone 1 — Blue Selective Racking (2.7×1.2 m · 2-Tier · 3,000 mm Frame · Z1R2 L2-Only)',
+      rows: ['Z1R1', 'Z1R7', 'Z1R2', 'Z1R3', 'Z1R8', 'Z1R4', 'Z1R5', 'Z1R6', 'Z1R9'],
+    },
+    {
+      title: 'Zone 2 — Green CAD / Magenta Selective Racking (3.3×1.2 m · 2-Tier · 3,000 mm Frame · 750 kg/lvl PE-Safe)',
+      rows: ['Z2R1', 'Z2R2', 'Z2R3', 'Z2R4', 'Z2R5', 'Z2R6'],
+    },
+    {
+      title: 'Zone 3 — Yellow Floor (Z3R1–Z3R2 · 4.0×1.5 m), Highway Floor (Z3R4–Z3R5) & NE Cantilever (CANT1–CANT3 · 3-Tier)',
+      rows: ['Z3R1', 'Z3R2'],
+      special: true,
+    },
   ];
 
   const byRow = {};
-  const zone3Groups = { 'CANT-R01': [], 'CANT-R02': [], 'CANT-R03': [], 'HWY-FLOOR': [] };
+  const zone3Groups = { CANT1: [], CANT2: [], CANT3: [], 'HWY-FLOOR': [] };
   for (const loc of d.locations) {
-    if (loc.row_num) {
-      byRow[loc.row_num] = byRow[loc.row_num] || {};
-      byRow[loc.row_num][loc.bay] = byRow[loc.row_num][loc.bay] || [];
-      byRow[loc.row_num][loc.bay].push(loc);
-    } else if (loc.group_key in zone3Groups) {
-      zone3Groups[loc.group_key].push(loc);
+    const gKey = loc.group_key || loc.row_code;
+    if (gKey in zone3Groups) {
+      zone3Groups[gKey].push(loc);
+    } else if (gKey) {
+      byRow[gKey] = byRow[gKey] || {};
+      byRow[gKey][loc.bay] = byRow[gKey][loc.bay] || [];
+      byRow[gKey][loc.bay].push(loc);
     }
   }
 
   let html = '';
   for (const z of zones) {
     html += `<div class="zone-section"><div class="zone-title"><span>${escapeHtml(z.title)}</span></div>`;
-    if (!z.special) {
-      for (const rnum of z.rows) {
-        const bays = byRow[rnum] || {};
-        const bayKeys = Object.keys(bays).map(Number).sort((a, b) => a - b);
-        const firstLoc = bays[bayKeys[0]]?.[0];
-        const rowLoad = Object.values(bays).flat().reduce((acc, l) => acc + l.active_mass_kg, 0);
-        const rowUnits = Object.values(bays).flat().reduce((acc, l) => acc + l.active_units, 0);
-        html += `<div class="row-block">
-          <div class="row-header">
-            <span>Row ${rnum} · ${escapeHtml(firstLoc?.rack_type || '')} · ${bayKeys.length} bays</span>
-            <span>${rowUnits} units · ${fmtNum(rowLoad, 1)} kg</span>
-          </div>
-          <div class="bays-strip">`;
+    for (const rCode of z.rows || []) {
+      const bays = byRow[rCode] || {};
+      const bayKeys = Object.keys(bays).map(Number).sort((a, b) => a - b);
+      if (!bayKeys.length) continue;
+      const firstLoc = bays[bayKeys[0]]?.[0];
+      const rowLoad = Object.values(bays).flat().reduce((acc, l) => acc + l.active_mass_kg, 0);
+      const rowUnits = Object.values(bays).flat().reduce((acc, l) => acc + l.active_units, 0);
+      html += `<div class="row-block">
+        <div class="row-header">
+          <span>${escapeHtml(rCode)} · ${escapeHtml(firstLoc?.rack_type || '')} · ${bayKeys.length} bays</span>
+          <span>${rowUnits} units · ${fmtNum(rowLoad, 1)} kg</span>
+        </div>
+        <div class="bays-strip">`;
 
-        for (const b of bayKeys) {
-          const levels = bays[b].slice().sort((x, y) => y.tier - x.tier);
-          html += `<div class="bay-col"><div class="bay-col-title">R${String(b).padStart(2, '0')}</div>`;
-          for (const loc of levels) {
-            html += renderLevelCard(loc, skuMap);
-          }
-          html += `</div>`;
+      for (const b of bayKeys) {
+        const levels = bays[b].slice().sort((x, y) => y.tier - x.tier);
+        html += `<div class="bay-col"><div class="bay-col-title">R${String(b).padStart(2, '0')}</div>`;
+        for (const loc of levels) {
+          html += renderLevelCard(loc, skuMap);
         }
-        html += `</div></div>`;
+        html += `</div>`;
       }
-    } else {
+      html += `</div></div>`;
+    }
+    if (z.special) {
       html += `<div class="bays-strip">`;
       const hwyFloors = zone3Groups['HWY-FLOOR'].slice().sort((a, b) => a.bay - b.bay);
       for (const loc of hwyFloors) {
-        html += `<div class="bay-col" style="min-width:165px"><div class="bay-col-title">${loc.location_id}</div>`;
+        html += `<div class="bay-col" style="min-width:165px"><div class="bay-col-title">${escapeHtml(loc.row_code || loc.location_id)}</div>`;
         html += renderLevelCard(loc, skuMap);
         html += `</div>`;
       }
-      for (const gKey of ['CANT-R01', 'CANT-R02', 'CANT-R03']) {
+      for (const gKey of ['CANT1', 'CANT2', 'CANT3']) {
         const levels = zone3Groups[gKey].slice().sort((x, y) => y.tier - x.tier);
         html += `<div class="bay-col" style="min-width:145px"><div class="bay-col-title">${gKey} (3-Tier)</div>`;
         for (const loc of levels) html += renderLevelCard(loc, skuMap);
@@ -377,10 +388,10 @@ async function initThree() {
   scene.background = new THREE.Color(isLight ? 0xe8eef7 : 0x090e17);
 
   const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 300);
-  camera.position.set(-18, 24, 34);
+  camera.position.set(-26, 28, 42);
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(16, 1.5, 16);
+  controls.target.set(14, 1.5, 28);
   controls.enableDamping = true;
   controls.update();
 
@@ -390,24 +401,24 @@ async function initThree() {
   scene.add(dirLight);
 
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(90, 65),
+    new THREE.PlaneGeometry(100, 80),
     new THREE.MeshStandardMaterial({ color: isLight ? 0xdbe4f0 : 0x111827, roughness: 0.9 })
   );
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(20, 0, 17);
+  floor.position.set(12, 0, 28);
   scene.add(floor);
 
-  const grid = new THREE.GridHelper(90, 45, isLight ? 0x94a3b8 : 0x263449, isLight ? 0xcbd5e1 : 0x182233);
-  grid.position.set(20, 0.01, 17);
+  const grid = new THREE.GridHelper(100, 50, isLight ? 0x94a3b8 : 0x263449, isLight ? 0xcbd5e1 : 0x182233);
+  grid.position.set(12, 0.01, 28);
   scene.add(grid);
 
-  // Highway strip along X = -4
+  // Highway strip along X = -4.5
   const hwy = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.2, 46),
+    new THREE.PlaneGeometry(4.5, 64),
     new THREE.MeshStandardMaterial({ color: 0x0e7490, transparent: true, opacity: 0.25 })
   );
   hwy.rotation.x = -Math.PI / 2;
-  hwy.position.set(-4.5, 0.02, 18);
+  hwy.position.set(-4.5, 0.02, 28);
   scene.add(hwy);
 
   const group = new THREE.Group();
@@ -461,26 +472,52 @@ async function render3D() {
   const d = state.data;
   const skuMap = Object.fromEntries(d.skus.map((s) => [s.tag, s]));
 
+  const rowZMap = {
+    Z1R1: 0.0, Z1R2: 5.6, Z1R3: 8.0, Z1R4: 15.8, Z1R5: 18.2, Z1R6: 26.0,
+    Z2R1: 28.4, Z2R2: 36.2, Z2R3: 38.6, Z2R4: 46.4,
+    Z3R1: 49.0, Z3R2: 56.7,
+  };
+  const southMap = {
+    Z1R8: { x: 29.5, z0: 10.6, pitch: 2.75, dep: 2.65 },
+    Z1R9: { x: 29.5, z0: 20.8, pitch: 2.75, dep: 2.65 },
+    Z2R5: { x: 29.5, z0: 30.8, pitch: 3.35, dep: 3.25 },
+    Z2R6: { x: 29.5, z0: 41.0, pitch: 3.35, dep: 3.25 },
+  };
+
   for (const loc of d.locations) {
     let x = 0, z = 0, w = 2.6, dep = 1.2, y = 0.4;
-    if (loc.row_num) {
-      const pitchX = loc.row_num <= 6 ? 2.9 : (loc.row_num <= 10 ? 3.5 : 4.2);
-      w = loc.row_num <= 6 ? 2.6 : (loc.row_num <= 10 ? 3.2 : 3.9);
-      dep = loc.row_num >= 11 ? 1.5 : 1.2;
+    const rc = loc.row_code || loc.group_key;
+    if (rc in rowZMap) {
+      const pitchX = loc.zone_num === 1 ? 2.75 : (loc.zone_num === 2 ? 3.35 : 4.05);
+      w = loc.zone_num === 1 ? 2.65 : (loc.zone_num === 2 ? 3.25 : 3.95);
+      dep = loc.zone_num === 3 ? 1.5 : 1.2;
       x = (loc.bay - 1) * pitchX;
-      z = (loc.row_num - 1) * 3.0;
-      y = loc.tier === 1 ? 0.55 : 2.1;
-    } else if (loc.location_id.startsWith('CANT-R')) {
+      z = rowZMap[rc];
+      y = loc.tier === 1 ? 0.55 : 2.15;
+    } else if (rc === 'Z1R7') {
       w = 1.2;
-      dep = 6.1;
+      dep = 2.65;
+      x = -4.2;
+      z = (loc.bay - 1) * 2.75;
+      y = loc.tier === 1 ? 0.55 : 2.15;
+    } else if (rc in southMap) {
+      const sm = southMap[rc];
+      w = 1.2;
+      dep = sm.dep;
+      x = sm.x;
+      z = sm.z0 + (loc.bay - 1) * sm.pitch;
+      y = loc.tier === 1 ? 0.55 : 2.15;
+    } else if (loc.location_id.startsWith('CANT')) {
+      w = 1.15;
+      dep = 5.55;
       x = -8.5;
-      z = 19.0 + (loc.bay - 1) * 7.0;
-      y = 0.5 + (loc.tier - 1) * 1.1;
-    } else if (loc.location_id.startsWith('HWY-FLOOR-')) {
-      w = loc.location_id === 'HWY-FLOOR-01' ? 2.1 : 1.2;
-      dep = loc.location_id === 'HWY-FLOOR-01' ? 5.8 : 7.5;
+      z = 36.0 + (loc.bay - 1) * 6.5;
+      y = 0.45 + (loc.tier - 1) * 1.05;
+    } else if (rc === 'Z3R4' || rc === 'Z3R5') {
+      w = rc === 'Z3R4' ? 2.1 : 1.2;
+      dep = rc === 'Z3R4' ? 5.8 : 7.5;
       x = -8.5;
-      z = loc.location_id === 'HWY-FLOOR-01' ? 3.0 : 11.0;
+      z = rc === 'Z3R4' ? 13.0 : 22.0;
       y = 0.45;
     }
 
@@ -504,7 +541,7 @@ async function render3D() {
 async function ensureSimController() {
   if (simCtrl) return simCtrl;
   if (!simModulePromise) {
-    simModulePromise = import('/sim3d.js?v=10').then((mod) => {
+    simModulePromise = import('/sim3d.js?v=11').then((mod) => {
       simCtrl = mod.createSimulationController({
         container: document.getElementById('sim-container'),
         getData: () => state.data,
@@ -601,8 +638,8 @@ els.colorMode.addEventListener('change', () => { state.colorMode = els.colorMode
 
 els.btnResetCam.addEventListener('click', () => {
   if (state.three) {
-    state.three.camera.position.set(-18, 24, 34);
-    state.three.controls.target.set(16, 1.5, 16);
+    state.three.camera.position.set(-26, 28, 42);
+    state.three.controls.target.set(14, 1.5, 28);
     state.three.controls.update();
   }
 });

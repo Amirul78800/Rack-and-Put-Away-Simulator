@@ -1,5 +1,5 @@
 // Three.js Procedural Textures, Warehouse Racks, Equipment & Dolly Meshes
-import { WH_WIDTH, WH_DEPTH, HWY_Z_IN, HWY_Z_OUT, AISLE_X, PARKING_STALLS, COLUMNS_POS, tierNum, getBayPose, tierElevation, buildObstacleBoxes } from './sim-geometry.js';
+import { HWY_Z_IN, HWY_Z_OUT, SHUTTER_POST_X, ROW_TOP_Z, SOUTH_ROW_Z, AISLE_X, AISLE_WIDTH, PARKING_STALLS, tierNum, getBayPose, tierElevation, buildObstacleBoxes } from './sim-geometry.js';
 import { buildDualSkateCradle } from './sim-skate.js';
 
 let THREE = null;
@@ -414,13 +414,14 @@ export function buildDollyCradleMesh(L_m, W_m) {
 export function buildFloorMarkingsAndShutter(scene, sim) {
     // Highway 2-lane band (IN Westbound z=5.4, OUT Eastbound z=7.4)
     const laneMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.24 });
-    const hwyStrip = new THREE.Mesh(new THREE.PlaneGeometry(49.5, 4.2), laneMat);
+    const hwyLen = SHUTTER_POST_X - 2.5;
+    const hwyStrip = new THREE.Mesh(new THREE.PlaneGeometry(hwyLen, 4.2), laneMat);
     hwyStrip.rotation.x = -Math.PI / 2;
-    hwyStrip.position.set(27.5, 0.008, 6.7);
+    hwyStrip.position.set(2.5 + hwyLen / 2, 0.008, 6.7);
     scene.add(hwyStrip);
 
     const dashMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.65 });
-    for (let x = 5.0; x < 50.5; x += 2.2) {
+    for (let x = 5.0; x < SHUTTER_POST_X - 0.4; x += 2.2) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.12), dashMat);
       dash.rotation.x = -Math.PI / 2;
       dash.position.set(x, 0.012, 6.7);
@@ -441,14 +442,15 @@ export function buildFloorMarkingsAndShutter(scene, sim) {
       new THREE.MeshBasicMaterial({ map: makeLabelTexture('HIGHWAY  ← IN / OUT →', 'rgba(15,23,42,0.72)', '#93c5fd', 320, 64), transparent: true })
     );
     hwyLbl.rotation.x = -Math.PI / 2;
-    hwyLbl.position.set(22.5, 0.015, 6.7);
+    hwyLbl.position.set(29.0, 0.015, 6.7);
     scene.add(hwyLbl);
 
     const aisleHighlight = new THREE.MeshBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.14 });
-    Object.entries(AISLE_X).forEach(([, ax], idx) => {
-      const runner = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 31.0), aisleHighlight);
+    Object.entries(AISLE_X).forEach(([ak, ax], idx) => {
+      const runLen = SOUTH_ROW_Z - 0.6 - ROW_TOP_Z;
+      const runner = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(2.8, (AISLE_WIDTH[ak] || 3.2) - 0.4), runLen), aisleHighlight);
       runner.rotation.x = -Math.PI / 2;
-      runner.position.set(ax, 0.006, 26.0);
+      runner.position.set(ax, 0.006, ROW_TOP_Z + runLen / 2);
       scene.add(runner);
 
       const sign = new THREE.Mesh(
@@ -462,18 +464,18 @@ export function buildFloorMarkingsAndShutter(scene, sim) {
 
     const shutterFrameMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, metalness: 0.4, roughness: 0.45 });
     const postN = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.6, 0.35), shutterFrameMat);
-    postN.position.set(50.8, 1.8, 4.1);
+    postN.position.set(SHUTTER_POST_X, 1.8, 4.1);
     const postS = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.6, 0.35), shutterFrameMat);
-    postS.position.set(50.8, 1.8, 9.3);
+    postS.position.set(SHUTTER_POST_X, 1.8, 9.3);
     const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, 5.6), shutterFrameMat);
-    lintel.position.set(50.8, 3.65, 6.7);
+    lintel.position.set(SHUTTER_POST_X, 3.65, 6.7);
     scene.add(postN, postS, lintel);
 
     const shutterSign = new THREE.Mesh(
       new THREE.PlaneGeometry(4.4, 0.9),
       new THREE.MeshBasicMaterial({ map: makeLabelTexture('SHUTTER DOOR  IN ← / OUT →', '#0f172a', '#f8fafc', 360, 72), transparent: true })
     );
-    shutterSign.position.set(50.8, 4.35, 6.7);
+    shutterSign.position.set(SHUTTER_POST_X, 4.35, 6.7);
     shutterSign.rotation.y = -Math.PI / 2;
     scene.add(shutterSign);
 
@@ -496,9 +498,9 @@ export function buildFloorMarkingsAndShutter(scene, sim) {
     }
 
     const inArr = makeArrowGroup(-1, 0x10b981, 'IN ←');
-    inArr.position.set(50.8, 0.06, HWY_Z_IN);
+    inArr.position.set(SHUTTER_POST_X, 0.06, HWY_Z_IN);
     const outArr = makeArrowGroup(+1, 0xf43f5e, 'OUT →');
-    outArr.position.set(50.8, 0.06, HWY_Z_OUT);
+    outArr.position.set(SHUTTER_POST_X, 0.06, HWY_Z_OUT);
     scene.add(inArr, outArr);
     sim.inArrow = inArr;
     sim.outArrow = outArr;
@@ -550,14 +552,16 @@ export function buildStaticRacksFromData(sim, getData) {
       }
 
       if (pose.kind === 'cant') {
-        const backZ = pose.z - 0.42;
-        for (const ox of [-2.3, 0, 2.3]) {
-          const col = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.45, 0.16), cantMat);
-          col.position.set(pose.x + ox, 1.725, backZ);
+        const backZ = pose.z - pose.dep / 2 + 0.08;
+        const armLen = pose.dep - 0.16;
+        const legHalf = pose.len / 2 - 0.08;
+        for (const ox of [-legHalf, -legHalf / 3, legHalf / 3, legHalf]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.0, 0.16), cantMat);
+          col.position.set(pose.x + ox, 1.5, backZ);
           rackGroup.add(col);
           for (const armY of [0.14, 1.32, 2.45]) {
-            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.95), cantMat);
-            arm.position.set(pose.x + ox, armY, backZ + 0.5);
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, armLen), cantMat);
+            arm.position.set(pose.x + ox, armY, backZ + armLen / 2);
             rackGroup.add(arm);
           }
         }

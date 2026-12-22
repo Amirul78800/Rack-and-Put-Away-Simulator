@@ -14,13 +14,39 @@ def parse_layout_coords(loc: dict) -> dict:
     if lid.startswith("HWY-FLOOR-"):
         idx = int(lid.split("-")[-1])
         return {"group_key": "HWY-FLOOR", "group_label": "Zone 3 · Highway Floor", "bay": idx, "tier": 1}
-    if lid.startswith("CANT-R"):
-        m = re.match(r"CANT-R(\d+)-L(\d+)", lid)
+    if lid.startswith(("Z3R4-", "Z3R5-")):
+        m = re.match(r"Z3R(\d+)-R(\d+)-L(\d+)", lid)
+        row_n = int(m.group(1))
         return {
-            "group_key": f"CANT-R{m.group(1)}",
-            "group_label": f"Zone 3 · Cantilever Bay R{m.group(1)}",
-            "bay": int(m.group(1)),
+            "group_key": "HWY-FLOOR",
+            "group_label": "Zone 3 · Highway Floor (Z3R4/Z3R5)",
+            "zone_num": 3,
+            "row_code": f"Z3R{row_n}",
+            "bay": 1 if row_n == 4 else 2,
+            "tier": int(m.group(3)),
+        }
+    if lid.startswith("CANT"):
+        m = re.match(r"CANT(?:-R)?(\d+)-L(\d+)", lid)
+        c_num = int(m.group(1))
+        return {
+            "group_key": f"CANT{c_num}",
+            "group_label": f"Zone 3 · Cantilever Set {c_num}",
+            "zone_num": 3,
+            "row_code": f"CANT{c_num}",
+            "bay": c_num,
             "tier": int(m.group(2)),
+        }
+    mz = re.match(r"Z(\d+)R(\d+)-R(\d+)-L(\d+)", lid)
+    if mz:
+        zone_n, row_n, rack_n, tier_n = int(mz.group(1)), int(mz.group(2)), int(mz.group(3)), int(mz.group(4))
+        return {
+            "group_key": f"Z{zone_n}R{row_n}",
+            "group_label": f"{loc['zone']} · Z{zone_n}R{row_n} ({loc['rack_type']})",
+            "zone_num": zone_n,
+            "row_code": f"Z{zone_n}R{row_n}",
+            "row_in_zone": row_n,
+            "bay": rack_n,
+            "tier": tier_n,
         }
     m = re.match(r"R(\d+)-R(\d+)-L(\d+)", lid)
     if m:
@@ -100,7 +126,7 @@ def main() -> None:
 
     out = {
         "meta": {
-            "title": "Level 2 Area 3 — 5D Raw Material Racking Plan (Rev 01.15)",
+            "title": "Level 2 Area 3 — 5D Raw Material Racking Plan (Rev 01.17)",
             "audit_baseline": val["totals"],
             "pnm_kits": [
                 {"code": code, "name": name, "sku_count": len(data["pnm_boms"][name])}

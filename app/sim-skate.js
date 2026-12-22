@@ -1,7 +1,7 @@
 // Motorized RC Heavy-Duty Machinery Skates (PM40T-style 2-skate system + Respawn Box)
 // Used for >4.5m long items (5.8m-7.5m pipes & 6.1m Cantilever Unistrut highway transit).
 
-export const SKATE_RESPAWN_BOX = { x: 51.8, z: 2.6 };
+export const SKATE_RESPAWN_BOX = { x: 65.9, z: 2.6 };
 
 export function buildMotorizedSkateUnit(THREE) {
   const g = new THREE.Group();

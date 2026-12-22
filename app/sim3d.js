@@ -1,4 +1,4 @@
-// CAD-Accurate 3D Warehouse Simulation Engine (Level 2 Area 3 — v9 Option 1)
+// CAD-Accurate 3D Warehouse Simulation Engine (Level 2 Area 3 — v10.1 Rev 01.17 + Motorized Skates)
 // Dynamically imported when the "3D Simulation" tab is activated.
 import * as geom from './sim-geometry.js';
 export * from './sim-geometry.js';
@@ -6,10 +6,17 @@ import { setMeshThree, makeLabelTexture, buildCargoMesh, buildEquipmentMesh, bui
 import { createTrafficEngine } from './sim-traffic.js';
 import { createSkateManager } from './sim-skate.js';
 
-const { WH_WIDTH, WH_DEPTH, HWY_Z_IN, HWY_Z_OUT, PARK_Z, AISLE_X, PARKING_STALLS, COLUMNS_POS, normalizeSkusMap, tierNum, getBayPose, tierElevation, buildObstacleBoxes, usesLongDolly, isWideCrosswise, hwyWideZ, getCargoCarrySpec, getVehicleWorldAABB, buildCorridorPath, slotWorldPos } = geom;
+const { EX, WH_WIDTH, WH_DEPTH, HWY_Z_IN, HWY_Z_OUT, PARK_Z, SOUTH_WALL_Z, OFFICE_BOX, AISLE_X, PARKING_STALLS, COLUMNS_POS, rowKeyOf, isCantRow, isHwyFloorRow, isZone2Row, isFloorDirectLevel, normalizeSkusMap, tierNum, getBayPose, tierElevation, buildObstacleBoxes, usesLongDolly, isWideCrosswise, hwyWideZ, getCargoCarrySpec, getVehicleWorldAABB, buildCorridorPath, slotWorldPos } = geom;
 
 let THREE = null;
 let OrbitControls = null;
+
+// Headless regression hook: the Node test harness injects a stub THREE module so the traffic engine
+// can run without WebGL / DOM. Never called by the browser app.
+export function __setThreeForTesting(three, orbitControls = null) {
+  THREE = three;
+  OrbitControls = orbitControls;
+}
 
 export function createSimulationController({ container, getData, getTheme, onSelectLocation }) {
   const sim = {
@@ -126,14 +133,14 @@ export function createSimulationController({ container, getData, getTheme, onSel
   function setCameraPreset(mode) {
     if (!sim.initialized) return;
     if (mode === 'shutter') {
-      sim.camera.position.set(58, 17, 22);
-      sim.controls.target.set(34, 1.2, 5.5);
+      sim.camera.position.set(EX(58), 17, 22);
+      sim.controls.target.set(EX(34), 1.2, 5.5);
     } else if (mode === 'aisles') {
-      sim.camera.position.set(22, 16, 48);
-      sim.controls.target.set(22, 1.2, 20);
+      sim.camera.position.set(30, 18, 54);
+      sim.controls.target.set(30, 1.2, 24);
     } else {
-      sim.camera.position.set(26, 42, 56);
-      sim.controls.target.set(25, 0.5, 20);
+      sim.camera.position.set(33, 50, 66);
+      sim.controls.target.set(33, 0.5, 21);
     }
     sim.controls.update();
   }
@@ -153,7 +160,7 @@ export function createSimulationController({ container, getData, getTheme, onSel
     scene.background = new THREE.Color(isLight ? 0xe5ecf6 : 0x080d17);
 
     const camera = new THREE.PerspectiveCamera(45, w / h, 0.2, 300);
-    camera.position.set(26, 42, 56);
+    camera.position.set(33, 50, 66);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(w, h);
@@ -164,7 +171,7 @@ export function createSimulationController({ container, getData, getTheme, onSel
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.target.set(25, 0.5, 20);
+    controls.target.set(33, 0.5, 21);
     controls.update();
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.72));
@@ -186,22 +193,29 @@ export function createSimulationController({ container, getData, getTheme, onSel
     sim.floorMesh = floor;
 
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 });
-    const northWall = new THREE.Mesh(new THREE.BoxGeometry(51.2, 1.4, 0.25), wallMat);
-    northWall.position.set(25.2, 0.7, 0.1);
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.4, 44.0), wallMat);
-    westWall.position.set(0.1, 0.7, 22.0);
-    const southWall = new THREE.Mesh(new THREE.BoxGeometry(51.2, 1.4, 0.25), wallMat);
-    southWall.position.set(25.2, 0.7, 44.0);
+    const eastWallX = EX(51.0) - 0.125;
+    const northWall = new THREE.Mesh(new THREE.BoxGeometry(eastWallX, 1.4, 0.25), wallMat);
+    northWall.position.set(eastWallX / 2, 0.7, 0.1);
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.4, SOUTH_WALL_Z + 0.3), wallMat);
+    westWall.position.set(0.1, 0.7, (SOUTH_WALL_Z + 0.3) / 2);
+    const southWall = new THREE.Mesh(new THREE.BoxGeometry(OFFICE_BOX.minX, 1.4, 0.25), wallMat);
+    southWall.position.set(OFFICE_BOX.minX / 2, 0.7, SOUTH_WALL_Z + 0.42);
+    const eastWallN = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.4, 3.9), wallMat);
+    eastWallN.position.set(eastWallX, 0.7, 1.95);
+    const eastWallS = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.4, OFFICE_BOX.minZ - 9.5), wallMat);
+    eastWallS.position.set(eastWallX, 0.7, (9.5 + OFFICE_BOX.minZ) / 2);
+    const officeW = OFFICE_BOX.maxX - OFFICE_BOX.minX;
+    const officeD = OFFICE_BOX.maxZ - OFFICE_BOX.minZ;
     const officeBorder = new THREE.Mesh(
-      new THREE.BoxGeometry(6.6, 0.5, 31.8),
+      new THREE.BoxGeometry(officeW, 0.5, officeD),
       new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 })
     );
-    officeBorder.position.set(47.2, 0.25, 27.5);
-    scene.add(northWall, westWall, southWall, officeBorder);
+    officeBorder.position.set(OFFICE_BOX.minX + officeW / 2, 0.25, OFFICE_BOX.minZ + officeD / 2);
+    scene.add(northWall, westWall, southWall, eastWallN, eastWallS, officeBorder);
 
     buildFloorMarkingsAndShutter(scene, sim);
 
-    const colGeo = new THREE.BoxGeometry(0.55, 4.2, 0.55);
+    const colGeo = new THREE.BoxGeometry(0.6, 4.2, 0.6);
     const colMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.75 });
     for (const c of COLUMNS_POS) {
       const pillar = new THREE.Mesh(colGeo, colMat);
@@ -319,10 +333,13 @@ export function createSimulationController({ container, getData, getTheme, onSel
     }
   }
 
-  function needsStacker(slot, wt) {
+  function needsStacker(slot, wt, sku = null) {
     const t = tierNum(slot.loc);
     if (t >= 2) return true;
     if (slot.isCant) return true;
+    if (usesLongDolly(sku)) return true; // >4.5 m Highway dolly items transfer onto Stacker forks at Z3R4 / Z3R5
+    // Rev 01.17 MHE plan: 2.5 t electric narrow pallet jack serves floor-direct / floor-only L1 (Z1R2 L1, Z3R1, Z3R2)
+    if (isFloorDirectLevel(slot.loc)) return (wt || 0) > 2500;
     if ((wt || 0) > 1400) return true;
     return false;
   }
@@ -394,7 +411,7 @@ export function createSimulationController({ container, getData, getTheme, onSel
           wt: slot.day0Wt,
           sku,
           useWide: slot.isWide,
-          requiresStacker: needsStacker(slot, slot.day0Wt),
+          requiresStacker: needsStacker(slot, slot.day0Wt, sku),
         });
       }
       sim.phaseLabel = 'S1: Filling Day 0 Inbound (0 → 225)';
@@ -432,7 +449,7 @@ export function createSimulationController({ container, getData, getTheme, onSel
             wt: slot.currentWt,
             sku,
             useWide: slot.isWide,
-            requiresStacker: needsStacker(slot, slot.currentWt),
+            requiresStacker: needsStacker(slot, slot.currentWt, sku),
           });
         }
       }
@@ -470,13 +487,14 @@ export function createSimulationController({ container, getData, getTheme, onSel
             }
             // Enforce strict physical rack domain compatibility for oversize items
             if (L_mm >= 5500 && String(rSku.category || '').includes('Unistrut')) {
-              return l.zone === 'Zone 3' && l.row_line === 'Line 1 (Cant)';
+              return isCantRow(rowKeyOf(l));
             }
-            if (L_mm >= 5500) return l.row_line === 'Highway Floor';
+            if (L_mm >= 5500) return isHwyFloorRow(rowKeyOf(l));
             if (L_mm >= 3500) return String(l.rack_type || '').includes('4.0x1.5m Floor');
             if (L_mm >= 2500) return String(l.rack_type || '').includes('3.3x1.2m') || String(l.rack_type || '').includes('Floor');
-            if (l.zone === 'Zone 3' && l.row_line === 'Line 1 (Cant)') return rTag === 'U12' || rTag === 'U13' || rTag === 'U47';
-            if (isLong) return String(l.rack_type || '').includes('Floor') || l.slot_mode === 'SPAN' || l.slot_mode === 'SPARE' || l.row_line.includes('Row 7') || l.row_line.includes('Row 8') || l.row_line.includes('Row 9') || l.row_line.includes('Row 10');
+            if (isCantRow(rowKeyOf(l))) return rTag === 'U12' || rTag === 'U13' || rTag === 'U47';
+            if (isHwyFloorRow(rowKeyOf(l))) return false;
+            if (isLong) return String(l.rack_type || '').includes('Floor') || l.slot_mode === 'SPAN' || l.slot_mode === 'SPARE' || isZone2Row(rowKeyOf(l));
             if ((rSku.unit_wt_kg || 0) > 1500) return tierNum(l) === 1;
             return !String(l.rack_type || '').includes('Cantilever');
           });
@@ -496,7 +514,7 @@ export function createSimulationController({ container, getData, getTheme, onSel
               wt: rSku.unit_wt_kg || 500,
               sku: rSku,
               useWide: isLong || spare.isWide,
-              requiresStacker: needsStacker(spare, rSku.unit_wt_kg || 500),
+              requiresStacker: needsStacker(spare, rSku.unit_wt_kg || 500, rSku),
             });
           }
         }
@@ -528,6 +546,14 @@ export function createSimulationController({ container, getData, getTheme, onSel
 
   function findFreeParkingStallIdx() {
     const used = new Set(sim.vehicles.map((v) => v.stallIdx));
+    // v10: prefer an unowned stall that is also physically empty (a bypassing vehicle may be borrowing it mid-run)
+    for (let i = 0; i < PARKING_STALLS.length; i++) {
+      if (used.has(i) || sim.bypassClaims.has(`park:${i}`)) continue;
+      const st = PARKING_STALLS[i];
+      const sAabb = getVehicleWorldAABB(st.x, st.z, 0, null);
+      const occupied = sim.vehicles.some((o) => aabbOverlap(sAabb, getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec), 0.10));
+      if (!occupied) return i;
+    }
     for (let i = 0; i < PARKING_STALLS.length; i++) {
       if (!used.has(i)) return i;
     }
@@ -575,6 +601,7 @@ export function createSimulationController({ container, getData, getTheme, onSel
       bypassTimer: 0,
       bypassCooldown: 0,
       bypassClaimKey: null,
+      holdReason: null,
       taskHistory: [],
       activeTaskStartSec: null,
     };
@@ -810,5 +837,24 @@ export function createSimulationController({ container, getData, getTheme, onSel
       }
     },
     resize,
+    // Headless regression hook (Node harness only; the browser app never calls this)
+    __test: {
+      sim,
+      init: () => initThreeScene(),
+      reset: () => resetScenario(),
+      configure(scenario, jacks, stackers) {
+        sim.scenario = scenario;
+        sim.jacksCount = jacks;
+        sim.stackersCount = stackers;
+        resetScenario();
+      },
+      step(dt) {
+        sim.simTimeSec += dt;
+        for (const v of sim.vehicles) stepVehicle(v, dt);
+        updatePhaseBanner();
+      },
+      adjustFleet: (dj, ds) => adjustFleet(dj, ds),
+      isDone: () => sim.taskQueue.length === 0 && sim.vehicles.every((v) => v.state === 'idle'),
+    },
   };
 }

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 01.15)</title>
-  <meta name="description" content="Interactive 2D floor map, rack-by-rack elevation, 3D warehouse visualizer, SWL capacity checker, and 5-day buffer burn-down connected live to OpenMES for Level 2 Area 3 (221 rack-levels, 500 slots, 58 SKUs)." />
+  <title>Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 01.17)</title>
+  <meta name="description" content="Interactive 2D floor map, rack-by-rack elevation, 3D warehouse visualizer, SWL capacity checker, and 5-day buffer burn-down connected live to OpenMES for Level 2 Area 3 (219 rack-levels, 496 slots, 58 SKUs)." />
   <meta name="keywords" content="warehouse rack visualizer, OpenMES, Level 2 Area 3, 5D buffer, pallet racking, SWL load capacity, cantilever racking, 3D warehouse map" />
   <meta name="author" content="Amirul" />
   <meta name="robots" content="index, follow" />
@@ -14,8 +14,8 @@
 
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Level 2 Area 3 Rack Visualizer" />
-  <meta property="og:title" content="Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 01.15)" />
-  <meta property="og:description" content="Live OpenMES-connected 2D/3D warehouse rack map covering 221 rack-levels, 500 pallet slots, SWL margins, SPAN locks, and 5-day consumption playback." />
+  <meta property="og:title" content="Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 01.17)" />
+  <meta property="og:description" content="Live OpenMES-connected 2D/3D warehouse rack map covering 219 rack-levels, 496 pallet slots, SWL margins, SPAN locks, and 5-day consumption playback." />
   <meta property="og:url" content="https://rack.my-edu.my/" />
 
   <meta name="twitter:card" content="summary" />
@@ -43,7 +43,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=10" />
+  <link rel="stylesheet" href="/styles.css?v=11" />
   <script type="importmap">
     {
       "imports": {
@@ -59,7 +59,7 @@
       <div class="brand-badge">L2A3</div>
       <div>
         <h1>Level 2 Area 3 — 5D Racking &amp; Putaway Visualizer</h1>
-        <p class="subtitle">Rev 01.15 · 221 Rack-Levels · 500 Slots · Live OpenMES Integration</p>
+        <p class="subtitle">Rev 01.17 · 219 Rack-Levels · 496 Slots · Live OpenMES Integration</p>
       </div>
     </div>
 
@@ -87,8 +87,8 @@
   <section class="kpi-strip">
     <div class="kpi-card">
       <span class="kpi-label">Locations</span>
-      <strong id="kpi-locations" class="kpi-val">221</strong>
-      <span class="kpi-sub">500 total slot cap</span>
+      <strong id="kpi-locations" class="kpi-val">219</strong>
+      <span class="kpi-sub">496 total slot cap</span>
     </div>
     <div class="kpi-card">
       <span class="kpi-label">Active Units</span>
@@ -126,12 +126,12 @@
     </div>
 
     <div class="filters">
-      <input id="search-input" type="search" placeholder="Search SKU (U1, U85), MPN, or Location (R02-R01-L1)..." />
+      <input id="search-input" type="search" placeholder="Search SKU (U1, U85), MPN, or Location (Z1R2-R01-L1)..." />
       <select id="kit-filter">
         <option value="all">All PNM Kits (58 SKUs)</option>
       </select>
       <select id="status-filter">
-        <option value="all">All Locations (221)</option>
+        <option value="all">All Locations (219)</option>
         <option value="occupied">Occupied Only</option>
         <option value="spare">Spare / Empty Only</option>
         <option value="span">SPAN (&gt;1.2 m)</option>
@@ -162,7 +162,7 @@
 
         <div class="highway-banner">
           <span>⬅ MAIN TRANSPORT HIGHWAY (Rack 01 End — Heavy Items &amp; Priority Pick Access)</span>
-          <span class="hwy-note">Rows 1–6 Blue 2.7×1.2m · Rows 7–10 Magenta 3.3×1.2m · Rows 11–12 Floor 4.0×1.5m · Zone 3 Cantilever &amp; Highway</span>
+          <span class="hwy-note">Z1R1–Z1R9 Blue 2.7×1.2m (Z1R2 L2-Only) · Z2R1–Z2R6 Green/Mag 3.3×1.2m · Z3R1–Z3R2 Floor 4.0×1.5m · Z3R4–Z3R5 Hwy · CANT1–3 NE</span>
         </div>
 
         <div id="rack-grid-root" class="rack-grid-root"></div>
@@ -316,6 +316,6 @@
     </div>
   </div>
 
-  <script type="module" src="/app.js?v=10"></script>
+  <script type="module" src="/app.js?v=11"></script>
 </body>
 </html>

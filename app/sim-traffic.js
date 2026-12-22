@@ -1,8 +1,19 @@
 // Simulation Traffic Controller: Dispatch, OBB Separation, Bypass Pull-Outs & Dwell Animation
-import { HWY_Z_IN, HWY_Z_MID, HWY_Z_OUT, PARK_Z, HWY_WALL_Z, SHUTTER_IN_X, SHUTTER_OUT_X, AISLE_X, PARKING_STALLS, tierElevation, usesLongDolly, isWideCrosswise, hwyWideZ, getCargoCarrySpec, getVehicleWorldAABB, buildCorridorPath, aabbOverlap, getMoveYaw } from './sim-geometry.js';
+import { EX, HWY_Z_IN, HWY_Z_MID, HWY_Z_OUT, PARK_Z, HWY_WALL_Z, SHUTTER_POST_X, SHUTTER_IN_X, SHUTTER_OUT_X, AISLE_X, PARKING_STALLS, NORTH_BAYS, tierElevation, usesLongDolly, isWideCrosswise, hwyWideZ, getCargoCarrySpec, getVehicleWorldAABB, buildCorridorPath, aabbOverlap, getMoveYaw } from './sim-geometry.js';
 
 export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, clearVehicleCargo, updatePhaseBanner }) {
   function assignTaskToVehicle(v, task) {
+    // v10: an idle vehicle dispatched while still flagged as bypassing (e.g. homing from a pull-out pocket)
+    // must drop the stale bypass state -- otherwise the East-Dock gate (which ignores bypassing vehicles)
+    // lets crosswise traffic pull alongside it at SHUTTER_IN and both lock up.
+    if (v.bypassing && v.state === 'idle') {
+      if (v.bypassClaimKey) {
+        sim.bypassClaims.delete(v.bypassClaimKey);
+        v.bypassClaimKey = null;
+      }
+      v.bypassing = false;
+      v.bypassTimer = 0;
+    }
     v.task = task;
     v.activeTaskStartSec = +sim.simTimeSec.toFixed(2);
     v.returningHome = false;
@@ -106,13 +117,22 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
         if (oExitingWall && zBandHit && aheadX >= 0.05 && aheadX < crossStopMax + 0.8 && !canTieBreak) {
           return { blocked: true, reason: 'vehicle', by: o };
         }
-        if (!isParkedIdle && !isWallDocked && !oMovingHoriz && !((o.z >= 9.0 || o.z <= 4.4) && (o.blockWait || 0) > 0.35) && oBlocksLane && aheadX >= crossStopMin && aheadX < crossStopMax && !canTieBreak) {
+        // v10: a SHUTTER_OUT vehicle deliberately holding (northCrossYield) is not about to cross -- don't stop short of SHUTTER_IN for it
+        const oHoldingNorthCross = o.holdReason === 'northCrossYield' && (o.blockWait || 0) > 0.35;
+        if (!isParkedIdle && !isWallDocked && !oMovingHoriz && !oHoldingNorthCross && !((o.z >= 9.0 || o.z <= 4.4) && (o.blockWait || 0) > 0.35) && oBlocksLane && aheadX >= crossStopMin && aheadX < crossStopMax && !canTieBreak) {
           return { blocked: true, reason: 'vehicle', by: o };
         }
       }
 
       const oStationary = (o.state === 'idle' && !o.returningHome) || (o.bypassing && o.wpIdx >= (o.waypoints?.length || 0)) || (o.z >= 9.0 && (o.blockWait || 0) > 0.35);
-      if (movingVert && !v.bypassing && !oStationary && (o.waitAccum || 0) === 0 && (o.z - nz) * dirZ > 0 && (o.z - nz) * dirZ < (vHalfZ + oHalfZ + 1.15)) {
+      // v10: if this vertical segment ends with our AABB still >= 0.25 m short of o (e.g. a wide load stepping onto 6.10
+      // below a North-wall dolly), the look-ahead cannot be a conflict
+      let segEndsClear = false;
+      if (movingVert && wp) {
+        const endAabb = getVehicleWorldAABB(wp.x, wp.z, nextYaw, v.carryingSpec);
+        segEndsClear = dirZ < 0 ? endAabb.minZ > oAabb.maxZ + 0.25 : endAabb.maxZ < oAabb.minZ - 0.25;
+      }
+      if (movingVert && !segEndsClear && !v.bypassing && !oStationary && (o.waitAccum || 0) === 0 && (o.z - nz) * dirZ > 0 && (o.z - nz) * dirZ < (vHalfZ + oHalfZ + 1.15)) {
         const oDirX = (o.state !== 'dwell_pickup' && o.state !== 'dwell_drop' && Math.abs(Math.sin(o.yaw || 0)) > 0.7) ? Math.sign(Math.sin(o.yaw)) : 0;
         const oApproaching = oDirX !== 0 && (nx - o.x) * oDirX >= 0 && (nx - o.x) * oDirX < (vHalfX + oHalfX + 1.05);
         if ((Math.abs(o.x - nx) < (vHalfX + oHalfX + 0.02) || (oApproaching && (o.blockWait || 0) < 0.25)) && !canTieBreak) {
@@ -126,20 +146,37 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
   function tryStartBypass(v, maxConcurrent = 2, ignoreCooldown = false) {
     const holdingHwyapproachOnly = Boolean(v.heldAisle && v.heldAisle.startsWith('hwy_bay:') && v.z >= 5.15);
     const canBypassState = v.state !== 'idle' || v.returningHome;
-    if (v.bypassing || (!ignoreCooldown && (v.bypassCooldown || 0) > 0) || (ignoreCooldown && (v.bypassCooldown || 0) > 10.5) || (v.heldAisle && !holdingHwyapproachOnly) || !canBypassState || (!v.task && !v.returningHome)) return false;
+    if (v.bypassing || (!ignoreCooldown && (v.bypassCooldown || 0) > 0) || (ignoreCooldown && (v.bypassCooldown || 0) > 10.5) || (v.heldAisle && !holdingHwyapproachOnly) || !canBypassState || (!v.task && !v.returningHome)) { v.bypassFail = 'state'; return false; }
     // Cap concurrent bypass maneuvers so vehicles never counter-block each other in pull-out lanes
-    if (sim.vehicles.filter((o) => o.bypassing).length >= maxConcurrent) return false;
+    if (sim.vehicles.filter((o) => o.bypassing).length >= maxConcurrent) { v.bypassFail = 'maxConcurrent'; return false; }
     // Never swing 3.05m-3.85m crosswise or 5.8m-7.5m dolly oversize loads perpendicular into narrow pockets
     const L_mm = v.carryingSpec?.L_mm || 1100;
-    if (L_mm > 3500 || isWideCrosswise(v.carryingSpec)) return false;
-    // Only bypass if on main Highway apron west of the Shutter door posts (x < 50.8)
-    const onHwyLane = v.z >= 4.75 && v.z <= 8.65 && v.x < 50.8;
-    if (!onHwyLane) return false;
+    if (L_mm > 3500 || isWideCrosswise(v.carryingSpec)) { v.bypassFail = 'wideLoad'; return false; }
+    // Only bypass if on main Highway apron west of the Shutter door posts (x < SHUTTER_POST_X)
+    const onHwyLane = v.z >= 4.75 && v.z <= 8.65 && v.x < SHUTTER_POST_X;
+    if (!onHwyLane) { v.bypassFail = 'offLane'; return false; }
     // Don't abandon active Shutter IN/OUT dock queues unless yielding cleanly for a wide outbound crosswise load
-    if (!ignoreCooldown && v.x >= 47.6 && v.state === 'to_pickup' && v.task.kind === 'put') return false;
-    if (v.x >= 48.0 && v.state === 'to_drop' && v.task.kind === 'pick') return false;
+    if (!ignoreCooldown && v.x >= EX(47.6) && v.state === 'to_pickup' && v.task.kind === 'put') { v.bypassFail = 'putDock'; return false; }
+    if (v.x >= EX(48.0) && v.state === 'to_drop' && v.task.kind === 'pick') { v.bypassFail = 'pickDock'; return false; }
     // Build bypass pocket candidates first so safeDropX can target chosen.x cleanly when nearby
     const candidates = [];
+    // v10: a vehicle still has to visit its task aisle/bay if it is fetching a pick or carrying/about to carry a put.
+    // Dwelling vehicles have no waypoints yet, so waypoint-only checks missed them (S3 Stress aisle-5 mouth lock-up).
+    const taskStillTargets = (o, key) => {
+      const t = o.task;
+      if (!t || !t.slot?.pose) return false;
+      const p = t.slot.pose;
+      const tKey = p.aisleKey === 'hwy' ? `hwy_bay:${p.key}` : p.aisleKey;
+      if (tKey !== key) return false;
+      if (t.kind === 'pick') return o.state === 'to_pickup' || o.state === 'dwell_pickup';
+      return o.state === 'to_pickup' || o.state === 'dwell_pickup' || o.state === 'to_drop';
+    };
+    // v10: never refuge on the North wall straight above a vehicle that is about to climb onto the 5.45 lane at that x
+    const northClimbNear = (sx) => sim.vehicles.some((o) => {
+      if (o.uid === v.uid || (o.blockWait || 0) > 0.5) return false; // gate-held waiters are not climbing yet
+      const ow = o.waypoints?.[o.wpIdx];
+      return Boolean(ow && ow.z <= 6.2 && o.z > ow.z + 0.15 && Math.abs(ow.x - sx) < 2.3);
+    });
 
     // Option A: Free parking stalls at PARK_Z not owned by any live fleet vehicle (prevents head-on stall-mouth traps)
     if (L_mm <= 2200) {
@@ -162,7 +199,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
     for (const [ak, ax] of Object.entries(AISLE_X)) {
       const claimKey = `aisle:${ak}`;
       if (sim.aisleOccupant.has(ak) || sim.bypassClaims.has(claimKey)) continue;
-      const targeted = sim.vehicles.some((o) => o.uid !== v.uid && (o.heldAisle === ak || o.waypoints.some((w) => w.aisle === ak)));
+      const targeted = sim.vehicles.some((o) => o.uid !== v.uid && (o.heldAisle === ak || o.waypoints.some((w) => w.aisle === ak) || taskStillTargets(o, ak)));
       if (!targeted) {
         const pocketZ = L_mm > 2400 ? 12.2 : 10.15;
         const pocketAabb = getVehicleWorldAABB(ax, pocketZ, 0, v.carryingSpec);
@@ -175,11 +212,11 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
 
     // Option C: Dynamic open apron pull-out pocket along PARK_Z (clear of aisles, columns, stalls & vehicles)
     if (L_mm <= 2200) {
-      const eastApronBusy = sim.vehicles.filter((o) => o.uid !== v.uid && o.z >= 8.8 && o.x >= 44.0).length >= (ignoreCooldown ? 3 : 2);
+      const eastApronBusy = sim.vehicles.filter((o) => o.uid !== v.uid && o.z >= 8.8 && o.x >= EX(44.0)).length >= (ignoreCooldown ? 3 : 2);
       const aisleEntries = Object.entries(AISLE_X);
       for (const off of [0, 1.3, -1.3, 2.2, -2.2, 3.2, -3.2, 4.0, -4.0, 5.0, -5.0, 6.0, -6.0, 7.5, -7.5, 9.0, -9.0]) {
-        const px = +(Math.max(5.5, Math.min(49.5, v.x + off))).toFixed(2);
-        if (eastApronBusy && px >= 44.0) continue;
+        const px = +(Math.max(5.5, Math.min(EX(47.6), v.x + off))).toFixed(2); // v10: stay West of the SHUTTER_IN wide-spawn envelope
+        if (eastApronBusy && px >= EX(44.0)) continue;
         if (aisleEntries.some(([ak, ax]) => {
           const wideUser = sim.vehicles.some((o) => o.uid !== v.uid && isWideCrosswise(o.carryingSpec) && o.waypoints.some((w) => w.lockKey === ak));
           return Math.abs(px - ax) < (wideUser ? 2.95 : 2.25);
@@ -195,37 +232,33 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       }
     }
 
-    // Option D-East: Empty vehicle refuge into unobstructed North-East corner pocket (x=49.2, z=3.55) or straight-North open bay (z=3.65)
-    if (!v.carryingSpec && v.z <= 6.2 && v.x >= 45.0 && !sim.bypassClaims.has('nwall:ne_corner')) {
-      const neAabb = getVehicleWorldAABB(49.2, 3.55, Math.PI / 2, v.carryingSpec);
+    // Option D-East: Empty vehicle refuge into unobstructed North-East corner pocket (x=EX(48.4), z=3.55, South of CANT3) or straight-North open bay (z=3.65)
+    const neX = EX(48.4); // 0.8 m West of v9 so a parked refuge never clips the 0.20 m spawn pad of a SHUTTER_IN pickup
+    if (!v.carryingSpec && v.z <= 6.2 && v.x >= EX(45.0) && !sim.bypassClaims.has('nwall:ne_corner') && !northClimbNear(neX)) {
+      const neAabb = getVehicleWorldAABB(neX, 3.55, Math.PI / 2, v.carryingSpec);
       const neObs = sim.obstacleBoxes.some((b) => aabbOverlap(neAabb, b, 0.08));
       const neBusy = sim.vehicles.some((o) => o.uid !== v.uid && aabbOverlap(neAabb, getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec), 0.12));
       let slideClear = true;
-      if (!neObs && !neBusy && Math.abs(49.2 - v.x) >= 0.35) {
-        const yawSlide = 49.2 >= v.x ? Math.PI / 2 : -Math.PI / 2;
-        const sa = getVehicleWorldAABB(49.2, v.z, yawSlide, v.carryingSpec);
+      if (!neObs && !neBusy && Math.abs(neX - v.x) >= 0.35) {
+        const yawSlide = neX >= v.x ? Math.PI / 2 : -Math.PI / 2;
+        const sa = getVehicleWorldAABB(neX, v.z, yawSlide, v.carryingSpec);
         slideClear = !sim.vehicles.some((o) => o.uid !== v.uid && aabbOverlap(sa, getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec), 0.08));
       }
       if (!neObs && !neBusy && slideClear) {
-        candidates.push({ x: 49.2, z: 3.55, claimKey: 'nwall:ne_corner', aisle: 'hwy_wall', bayKey: null, dist: Math.hypot(49.2 - v.x, 3.55 - v.z) + 1.2 });
+        candidates.push({ x: neX, z: 3.55, claimKey: 'nwall:ne_corner', aisle: 'hwy_wall', bayKey: null, dist: Math.hypot(neX - v.x, 3.55 - v.z) + 1.2 });
       }
     }
-    if (!v.carryingSpec && v.z <= 6.2 && v.x >= 12.0 && v.x <= 49.5) {
-      for (const nOff of [0, -1.2, 1.2, -1.8, 1.8, -3.0, 3.0, -4.5, 4.5]) {
-        const sx = +(Math.max(12.0, Math.min(49.5, v.x + nOff))).toFixed(2);
+    // v10: North-wall refuges stay West of EX(48.4) so a parked refuge never clips the SHUTTER_IN spawn pad (same rule as neX)
+    if (!v.carryingSpec && v.z <= 6.2 && v.x >= 12.0 && v.x <= EX(49.5)) {
+      for (const nOff of [0, -1.2, 1.2, -1.8, 1.8, -2.6, 2.6, -3.4, 3.4]) {
+        const sx = +(Math.max(12.0, Math.min(EX(48.4), v.x + nOff))).toFixed(2);
         const claimKey = `nwall:north_${Math.round(sx)}`;
         if (sim.bypassClaims.has(claimKey)) continue;
-        let northClear = true;
-        for (const nz of [3.65]) {
-          if (nz >= v.z - 0.1) continue;
-          const nAabb = getVehicleWorldAABB(sx, nz, Math.PI, null);
-          if (sim.obstacleBoxes.some((b) => aabbOverlap(nAabb, b, 0.08)) ||
-              sim.vehicles.some((o) => o.uid !== v.uid && aabbOverlap(nAabb, getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec), 0.10))) {
-            northClear = false;
-            break;
-          }
-        }
-        if (northClear) {
+        if (northClimbNear(sx)) continue;
+        const nAabb = getVehicleWorldAABB(sx, 3.65, Math.PI, null);
+        const nObs = sim.obstacleBoxes.some((b) => aabbOverlap(nAabb, b, 0.08));
+        const nBusy = sim.vehicles.some((o) => o.uid !== v.uid && aabbOverlap(nAabb, getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec), 0.12));
+        if (!nObs && !nBusy) {
           candidates.push({ x: sx, z: 3.65, claimKey, aisle: 'hwy_wall', bayKey: null, dist: Math.abs(3.65 - v.z) + Math.abs(nOff) + 4.0 });
           break;
         }
@@ -234,19 +267,16 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
 
     // Option D (fallback): Empty vehicle refuge into unobstructed North-wall bay pocket when local South pockets are full or blocked
     if (!v.carryingSpec && v.z <= 8.2) {
-      const nwallBays = [
-        { key: 'hwy_bay:CANT-R03', x: 46.6 },
-        { key: 'hwy_bay:CANT-R02', x: 42.8 },
-        { key: 'hwy_bay:CANT-R01', x: 35.9 },
-        { key: 'hwy_bay:HWY-FLOOR-02', x: 22.8 },
-        { key: 'hwy_bay:HWY-FLOOR-01', x: 14.8 },
-      ];
+      const nwallBays = Object.values(NORTH_BAYS)
+        .filter((nb) => nb.kind !== 'selective')
+        .map((nb) => ({ key: `hwy_bay:${nb.key}`, x: nb.accessX }))
+        .sort((a, b) => b.x - a.x);
       for (const nb of nwallBays) {
         if (Math.abs(nb.x - v.x) > 8.5) continue;
         const claimKey = `nwall:${nb.key}`;
         if (sim.aisleOccupant.has(nb.key) || sim.bypassClaims.has(claimKey)) continue;
-        const targeted = sim.vehicles.some((o) => o.uid !== v.uid && o.waypoints.some((w) => w.lockKey === nb.key));
-        if (targeted) continue;
+        const targeted = sim.vehicles.some((o) => o.uid !== v.uid && (o.waypoints.some((w) => w.lockKey === nb.key) || taskStillTargets(o, nb.key)));
+        if (targeted || northClimbNear(nb.x)) continue;
         const nAabb = getVehicleWorldAABB(nb.x, 3.65, Math.PI / 2, null);
         const busy = sim.vehicles.some((o) => o.uid !== v.uid && aabbOverlap(nAabb, getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec), 0.10));
         if (!busy) {
@@ -255,7 +285,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       }
     }
 
-    if (candidates.length === 0) return false;
+    if (candidates.length === 0) { v.bypassFail = 'noCandidates'; return false; }
     // Prefer pull-out pockets that do NOT require crossing through an approaching wide load overlapping our Z lane
     const vLaneAabb = getVehicleWorldAABB(v.x, v.z, v.yaw, v.carryingSpec);
     const wideBlockerIntervals = sim.vehicles
@@ -287,7 +317,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
     for (const cand of candidates.slice(0, 6)) {
       const segClearSouth = (dropX) => {
         if (cand.aisle === 'hwy_wall') return false;
-        if (dropX < 3.0 || dropX > 50.8) return false;
+        if (dropX < 3.0 || dropX > SHUTTER_POST_X) return false;
         if (Math.abs(dropX - v.x) > 0.1 && crossesWideBlocker(v.x, dropX)) return false;
         if (!(cand.aisle === 'park' && Math.abs(dropX - cand.x) < 0.05) && aisleEntries.some(([ak, ax]) => {
           const wideUser = sim.vehicles.some((o) => o.uid !== v.uid && isWideCrosswise(o.carryingSpec) && o.waypoints.some((w) => w.lockKey === ak));
@@ -353,7 +383,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       horizSlideBypass = candHoriz;
       break;
     }
-    if (!chosen) return false;
+    if (!chosen) { v.bypassFail = `noPath:${candidates.slice(0, 4).map((c) => c.claimKey).join(',')}`; return false; }
 
     v.bypassing = true;
     v.bypassTimer = 2.4;
@@ -487,7 +517,9 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
         v.dwellExitYaw = t.kind === 'pick' ? Math.PI / 2 : Math.PI;
       } else {
         v.dwellDuration = v.dwellTargetForkY > 1.0 ? 2.2 : 1.4;
-        v.dwellExitYaw = p.aisleKey === 'hwy' ? Math.PI : Math.PI;
+        // North-wall bays already face North (pi). Aisle / South-wall bays keep facing the rack at BAY_STANDOFF;
+        // the first exit step backs orthogonally toward AISLE_X / the South cross-aisle.
+        v.dwellExitYaw = p.aisleKey === 'hwy' ? Math.PI : v.dwellTargetYaw;
       }
     } else {
       // At SHUTTER IN face West (-pi/2) to match Westbound departure without swinging loads 180 deg across Highway
@@ -556,12 +588,13 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       : v.yaw + yawDiff * Math.min(1, dt * 12);
     const rotAabb = getVehicleWorldAABB(v.x, v.z, candYaw, v.carryingSpec);
     const curAabbRot = getVehicleWorldAABB(v.x, v.z, v.yaw, v.carryingSpec);
-    const rotHitsVeh = sim.vehicles.some((o) => {
+    const rotHitsVeh = sim.vehicles.find((o) => {
       if (o.uid === v.uid) return false;
       const oAabb = getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec);
       return aabbOverlap(rotAabb, oAabb, 0.04) && !aabbOverlap(curAabbRot, oAabb, 0.04);
     });
     if (!rotHitsVeh) v.yaw = candYaw;
+    else v.holdReason = `dwellRot:${rotHitsVeh.id}`;
     v.mesh.rotation.y = v.yaw;
 
     // Ensure empty vehicle finishes facing the bay BEFORE extending forks or spawning long cargo
@@ -590,12 +623,13 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
           const checkExitYaw = dollyBayStage ? v.yaw : (v.dwellExitYaw ?? v.yaw);
           const nextAabbCur = getVehicleWorldAABB(v.x, v.z, v.yaw, nextSpec);
           const nextAabbExit = getVehicleWorldAABB(v.x, v.z, checkExitYaw, nextSpec);
-          const blockedOnSpawn = sim.vehicles.some((o) => {
+          const spawnBlocker = sim.vehicles.find((o) => {
             if (o.uid === v.uid) return false;
             const oAabb = getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec);
             return aabbOverlap(nextAabbCur, oAabb, 0.20) || aabbOverlap(nextAabbExit, oAabb, 0.20);
           });
-          if (blockedOnSpawn) {
+          if (spawnBlocker) {
+            v.holdReason = `spawn:${spawnBlocker.id}`;
             v.dwellElapsed = v.dwellDuration * 0.51;
             return false;
           }
@@ -707,7 +741,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
 
     // 1. Idle task dispatch (prefers free aisles, enforces Wide-Aisle exclusivity & Highway Wide-Corridor direction lock!)
     if (v.state === 'idle') {
-      const hwyBusyCount = sim.vehicles.filter((o) => o.uid !== v.uid && o.z >= 4.4 && o.z <= 8.8 && o.x < 50.2).length;
+      const hwyBusyCount = sim.vehicles.filter((o) => o.uid !== v.uid && o.z >= 4.4 && o.z <= 8.8 && o.x < EX(50.2)).length;
       const activeFleet = sim.vehicles.filter((o) => o.uid !== v.uid && (o.state !== 'idle' || o.returningHome)).length;
       if (sim.taskQueue.length > 0 && activeFleet < 5 && (v.z < 9.0 || hwyBusyCount < 3)) {
         const shutterInLoaders = sim.vehicles.filter((o) => o.uid !== v.uid && o.task?.kind === 'put' && (o.state === 'to_pickup' || o.state === 'dwell_pickup')).length;
@@ -724,28 +758,33 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
         };
         const aisleHasWide = (ak) => sim.vehicles.some((o) => o.uid !== v.uid && o.task && taskAisleKey(o.task) === ak && isCrossWideAisleSku(o.task.sku));
         const activeOversizeZone3 = sim.vehicles.filter((o) => o.uid !== v.uid && o.task && Number(o.task.sku?.L_mm || 0) >= 3500).length;
+        const eastApronBusy = sim.vehicles.filter((o) => o.uid !== v.uid && o.x >= EX(44.0) && o.z >= 8.8).length >= 2;
+        const is2mCrossSku = (sku) => {
+          const l = Number(sku?.L_mm || 0);
+          return l >= 1600 && l < 2500;
+        };
         const canServeTask = (t, maxPerAisle) => {
           if (t.requiresStacker && v.type !== 'stacker') return false;
           if (Number(t.sku?.L_mm || 0) >= 3500 && activeOversizeZone3 >= 2) return false;
-          const eastApronBusy = sim.vehicles.filter((o) => o.uid !== v.uid && o.x >= 44.0 && o.z >= 8.8).length >= 2;
-          const is2mCrossSku = (sku) => {
-            const l = Number(sku?.L_mm || 0);
-            return l >= 1600 && l < 2500;
-          };
           if (t.kind === 'put') {
             if (shutterInLoaders >= 2) return false;
             // Avoid sending Westbound put loaders into SHUTTER_IN head-on against active Eastbound wide crosswise deliveries
-            const eastWideActive = sim.vehicles.some((o) => o.uid !== v.uid && o.task?.kind === 'pick' && isWideCrosswise(o.carryingSpec) && o.z <= 9.6);
+            const eastWideActive = sim.vehicles.some((o) => o.uid !== v.uid && o.task?.kind === 'pick' && isWideCrosswise(o.carryingSpec) && (o.z <= 9.6 || o.holdReason === 'hwyBandBusy'));
+            // v9 S3-Stress guard: no 2.2m crosswise put while the East apron is crowded and a 3.05m+ pick is active
             const eastWide2mConflict = eastApronBusy && is2mCrossSku(t.sku) && sim.vehicles.some((o) => o.uid !== v.uid && o.task?.kind === 'pick' && isWideSku(o.task.sku));
             const mixedPutBusy = sim.taskQueue.some((q) => q.kind === 'pick') && sim.vehicles.some((o) => o.uid !== v.uid && o.task?.kind === 'put' && (o.state === 'to_pickup' || o.state === 'dwell_pickup'));
-            if (eastWideActive || eastWide2mConflict || mixedPutBusy) return false;
+            // v10 mirror of the v9 guard: no 3.05m+ (6.10/6.70 lane) put while a >=1.6m crosswise pick (7.65 lane) is inbound to the dock --
+            // their lane bands overlap and the short v10 East apron gives the Westbound wide put nowhere to wait
+            const wideMeetsCrossPick = isWideSku(t.sku) && sim.vehicles.some((o) => o.uid !== v.uid && o.task?.kind === 'pick'
+              && (o.state === 'to_drop' || o.state === 'dwell_pickup') && Number(o.task.sku?.L_mm || 0) >= 1600 && Number(o.task.sku?.L_mm || 0) <= 4500);
+            if (eastWideActive || eastWide2mConflict || mixedPutBusy || wideMeetsCrossPick) return false;
           }
           const ak = taskAisleKey(t);
           const tWide = isWideSku(t.sku);
           if (aisleHasWide(ak)) return false;
-          // Adjacent 6.1m CANT-R02 (42.8) & CANT-R03 (46.6) are only 3.80m apart so 6.1m bundles overlap if active simultaneously
-          if (ak === 'hwy_bay:CANT-R02' && aisleActiveCount('hwy_bay:CANT-R03') > 0) return false;
-          if (ak === 'hwy_bay:CANT-R03' && aisleActiveCount('hwy_bay:CANT-R02') > 0) return false;
+          // CANT2 (access 54.27) & CANT3 (access 57.74) are only 3.47m apart so 6.1m (5.12m scaled) fork-transfer bundles overlap if active simultaneously
+          if (ak === 'hwy_bay:CANT2' && aisleActiveCount('hwy_bay:CANT3') > 0) return false;
+          if (ak === 'hwy_bay:CANT3' && aisleActiveCount('hwy_bay:CANT2') > 0) return false;
           if (isCrossWideAisleSku(t.sku) && !ak.startsWith('hwy_bay:') && aisleActiveCount(ak) > 0) return false;
           if (aisleActiveCount(ak) >= maxPerAisle) return false;
 
@@ -811,7 +850,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
         }
         return false;
       });
-      const northExitBusy = v.z <= 4.3 && sim.vehicles.some((o) => o.uid !== v.uid && o.z >= 4.4 && o.z <= 6.5 && (Math.abs(o.x - v.x) < 2.2 || (v.x >= 46.5 && o.x >= v.x - 1.5 && o.x <= 53.5)));
+      const northExitBusy = v.z <= 4.3 && sim.vehicles.some((o) => o.uid !== v.uid && o.z >= 4.4 && o.z <= 6.5 && (Math.abs(o.x - v.x) < 2.2 || (v.x >= EX(46.5) && o.x >= v.x - 1.5 && o.x <= EX(53.5))));
       if (widePassing || northExitBusy) {
         v.bypassTimer = 0.5;
         return;
@@ -846,6 +885,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
         const wasWaiting = v.waitAccum > 0;
         v.waitAccum += dt;
         v.blockWait = (v.blockWait || 0) + dt;
+        v.holdReason = 'aisleLock';
         if (!wasWaiting) sim.aisleWaits += 1;
         if (v.mesh.userData.beacon) v.mesh.userData.beacon.material.color.setHex(0xef4444);
         // Only yield off Highway if holding a North-wall lock on Highway AND another vehicle is waiting behind us!
@@ -890,34 +930,38 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       }
     }
 
-    // East-Dock North-Cross Yield: if parked at SHUTTER_OUT (53.0, 7.95) and a 3.05m wide load is already inside x>=46.0 on 5.70,
-    // or a SHUTTER_IN loader is actively dwelling/picking at 51.2, hold BEFORE leaving z>=7.88
-    if (v.x >= 50.8 && v.z >= 7.88 && wp.z < 7.0) {
-      const wideArrivingNorth = sim.vehicles.some((o) => o.uid !== v.uid && o.state === 'to_drop' && o.x >= 46.0 && isWideCrosswise(o.carryingSpec) && hwyWideZ(o.carryingSpec) < 6.2);
-      const shutterInBusy = sim.vehicles.some((o) => o.uid !== v.uid && o.x >= 50.6 && o.z <= 6.8 && (o.state === 'dwell_pickup' || (o.state === 'to_pickup' && o.task?.kind === 'put')));
+    // East-Dock North-Cross Yield: if parked at SHUTTER_OUT (EX(53.0), 7.95) and a 3.05m wide load is already inside x>=EX(46.0) on 5.70,
+    // or a SHUTTER_IN loader is actively dwelling/picking at EX(51.2), hold BEFORE leaving z>=7.88
+    if (v.x >= SHUTTER_POST_X && v.z >= 7.88 && wp.z < 7.0) {
+      const wideArrivingNorth = sim.vehicles.some((o) => o.uid !== v.uid && o.state === 'to_drop' && o.task?.kind === 'pick' && isWideCrosswise(o.carryingSpec) && hwyWideZ(o.carryingSpec) < 6.2
+        && (o.x >= EX(46.0) || (o.z >= 4.4 && o.z <= 8.6 && o.x >= EX(44.0))));
+      const shutterInBusy = sim.vehicles.some((o) => o.uid !== v.uid && o.x >= EX(50.6) && o.z <= 6.8 && (o.state === 'dwell_pickup' || (o.state === 'to_pickup' && o.task?.kind === 'put')));
       if (wideArrivingNorth || shutterInBusy) {
         v.blockWait = (v.blockWait || 0) + dt;
+        v.holdReason = 'northCrossYield';
         return;
       }
     }
 
-    // East-Dock Approach Gate: allow 1 active occupant inside overlapping Z-band of Shutter bay (x>=48.2)
-    const approachingShutter = ((v.state === 'to_pickup' && v.task?.kind === 'put') || (v.state === 'to_drop' && v.task?.kind === 'pick')) && wp.x >= 49.8;
-    if (approachingShutter && v.x >= 44.0 && v.x < 50.0) {
+    // East-Dock Approach Gate: allow 1 active occupant inside overlapping Z-band of Shutter bay (x>=EX(48.2))
+    const approachingShutter = ((v.state === 'to_pickup' && v.task?.kind === 'put') || (v.state === 'to_drop' && v.task?.kind === 'pick')) && wp.x >= EX(49.8);
+    if (approachingShutter && v.x >= EX(44.0) && v.x < EX(50.0)) {
       const vAabbDock = getVehicleWorldAABB(v.x, v.z, v.yaw, v.carryingSpec);
       const vNeedsFullDock = v.state === 'to_pickup' && v.task?.kind === 'put' && (usesLongDolly(v.task?.sku) || isWideSku(v.task?.sku));
       const vMinZ = vNeedsFullDock ? 4.5 : vAabbDock.minZ;
       const vMaxZ = vNeedsFullDock ? 8.8 : vAabbDock.maxZ;
       const dockOccupied = sim.vehicles.some((o) => {
-        if (o.uid === v.uid || o.bypassing || o.z < 4.5 || o.z > 8.8) return false;
+        // v10: a bypasser still travelling inside the dock band is a real occupant; only pocket-parked bypassers are ignored
+        if (o.uid === v.uid || (o.bypassing && o.wpIdx >= (o.waypoints?.length || 0)) || o.z < 4.5 || o.z > 8.8) return false;
         const oAabb = getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec);
         const oFullDock = o.state === 'dwell_pickup' && o.task?.kind === 'put' && (isWideSku(o.task?.sku) || usesLongDolly(o.task?.sku));
         const oMinZ = oFullDock ? 4.5 : oAabb.minZ;
         const oMaxZ = oFullDock ? 8.8 : oAabb.maxZ;
-        return o.x >= v.x - 0.1 && oAabb.maxX >= 48.2 && oMaxZ > vMinZ - 0.06 && oMinZ < vMaxZ + 0.06;
+        return o.x >= v.x - 0.1 && oAabb.maxX >= EX(48.2) && oMaxZ > vMinZ - 0.06 && oMinZ < vMaxZ + 0.06;
       });
       if (dockOccupied) {
         v.blockWait = (v.blockWait || 0) + dt;
+        v.holdReason = 'dockGate';
         if (v.blockWait > 1.5 && !isWideCrosswise(v.carryingSpec) && tryStartBypass(v, 4, true)) {
           v.bypassTimer = 3.0;
           return;
@@ -929,11 +973,14 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
     // Exclusive Highway Wide-Corridor Guard: prevent narrow/wide head-on Highway gridlock (hold at vertical aisles/stalls when AABB is clear of Highway)
     const vAabbNow = getVehicleWorldAABB(v.x, v.z, v.yaw, v.carryingSpec);
     const outsideHwy = (v.z >= 9.0 && v.z <= 11.2 && vAabbNow.minZ >= 8.6) || (v.z <= 4.3 && vAabbNow.maxZ <= 4.5);
-    const enteringHwy = outsideHwy && wp.z >= 4.5 && wp.z <= 8.8 && wp.x < 50.2;
+    const enteringHwy = outsideHwy && wp.z >= 4.5 && wp.z <= 8.8 && wp.x < EX(50.2);
     if (enteringHwy) {
       if (!isWideCrosswise(v.carryingSpec)) {
         const wideOnHwy = sim.vehicles.some((o) => {
-          if (o.uid === v.uid || o.bypassing || o.x >= 50.2) return false;
+          if (o.uid === v.uid) return false;
+          // v10: a wide/dolly put about to spawn its load at SHUTTER_IN owns the dock band (S1 Stress AdjustFleet lock-up)
+          if (o.state === 'dwell_pickup' && o.task?.kind === 'put' && !o.dwellSwapped && (isWideSku(o.task.sku) || usesLongDolly(o.task.sku)) && Math.abs(o.x - v.x) < 4.0) return true;
+          if (o.bypassing || o.x >= EX(50.2)) return false;
           if (o.carryingSpec?.carryMode === 'dolly' && o.z >= 3.8 && o.z <= 8.6 && Math.abs((o.waypoints[o.wpIdx]?.x ?? o.x) - o.x) < 0.3 && Math.abs(o.x - v.x) < 4.5) return true;
           if (!isWideCrosswise(o.carryingSpec)) return false;
           const oAabb = getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec);
@@ -941,13 +988,31 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
         });
         if (wideOnHwy) {
           v.blockWait = (v.blockWait || 0) + dt;
+          v.holdReason = 'wideOnHwy';
           return;
         }
       } else {
         const targetZ = hwyWideZ(v.carryingSpec);
         const band = v.carryingSpec.halfZ + 0.55;
         const hwyBandBusy = sim.vehicles.some((o) => {
-          if (o.uid === v.uid || o.bypassing || o.x >= 50.2) return false;
+          if (o.uid === v.uid) return false;
+          // v10: an Eastbound wide pick must not meet a put that is heading to / loading at / leaving SHUTTER_IN head-on
+          // (the 6.10/6.70 wide lane covers the whole 5.45 Westbound lane on the narrow v10 East apron)
+          if (v.task?.kind === 'pick' && o.task?.kind === 'put' && (o.state === 'to_pickup' || o.state === 'dwell_pickup'
+            || (o.state === 'to_drop' && o.x > v.x - 1.0 && o.z >= 4.4 && o.z <= 8.6))) return true;
+          // v10: ...nor any Westbound vehicle (loaded, empty or homing) inside our lateral band East of us,
+          // nor a North-wall vehicle ahead that is actively pulling out into the Highway
+          if (!o.bypassing && o.x > v.x - 1.0) {
+            const oWpE = o.waypoints && o.waypoints[o.wpIdx];
+            const oAabbE = getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec);
+            const latLo = targetZ - v.carryingSpec.halfX - 0.3;
+            const latHi = targetZ + v.carryingSpec.halfX + 0.3;
+            const westbound = oWpE ? (oWpE.x < o.x - 0.5 && Math.abs(oWpE.z - o.z) < 0.6) : Math.sin(o.yaw || 0) < -0.7;
+            if (westbound && o.z >= 4.4 && o.z <= 8.6 && oAabbE.maxZ > latLo && oAabbE.minZ < latHi) return true;
+            const wallPullOut = o.z <= 4.3 && oWpE && oWpE.z >= 5.0 && o.x < v.x + 14.0;
+            if (wallPullOut) return true;
+          }
+          if (o.bypassing || o.x >= EX(50.2)) return false;
           if (v.heldAisle && o.waypoints.some((w) => w.aisle === v.heldAisle || w.lockKey === v.heldAisle)) return false;
           const oAabb = getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec);
           const oExitingWallDolly = o.z <= 4.3 && (o.carryingSpec?.carryMode === 'dolly' || (o.state === 'dwell_pickup' && usesLongDolly(o.task?.sku))) && Math.abs(o.x - v.x) < 5.0;
@@ -957,14 +1022,15 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
         });
         if (hwyBandBusy) {
           v.blockWait = (v.blockWait || 0) + dt;
+          v.holdReason = 'hwyBandBusy';
           return;
         }
       }
     }
 
-    // Proactive East-Apron Yield: Westbound narrow/empty leaving Shutter yields at x=45..49.5 if an Eastbound wide load is on Highway and apron isn't already crowded
-    if (!v.bypassing && !isWideCrosswise(v.carryingSpec) && v.x >= 45.0 && v.x <= 49.5 && v.z >= 4.75 && v.z <= 8.65 && wp.x < v.x - 1.0) {
-      const eastApronBusy = sim.vehicles.filter((o) => o.uid !== v.uid && o.z >= 8.8 && o.x >= 44.0).length >= 2;
+    // Proactive East-Apron Yield: Westbound narrow/empty leaving Shutter yields at x=EX(45..49.5) if an Eastbound wide load is on Highway and apron isn't already crowded
+    if (!v.bypassing && !isWideCrosswise(v.carryingSpec) && v.x >= EX(45.0) && v.x <= EX(49.5) && v.z >= 4.75 && v.z <= 8.65 && wp.x < v.x - 1.0) {
+      const eastApronBusy = sim.vehicles.filter((o) => o.uid !== v.uid && o.z >= 8.8 && o.x >= EX(44.0)).length >= 2;
       const eastboundWide = !eastApronBusy && sim.vehicles.some((o) => o.uid !== v.uid && !o.bypassing && isWideCrosswise(o.carryingSpec) && o.state === 'to_drop' && o.x < v.x && o.z >= 4.5 && o.z <= 8.8);
       if (eastboundWide && tryStartBypass(v, 3, true)) {
         v.bypassTimer = 2.0;
@@ -972,16 +1038,17 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       }
     }
 
-    // East-Dock Mutex: prevent approaching SHUTTER_IN loaders (51.2) from sandwiching at Shutter Door (never trap vehicles already at 53.0 exiting North!)
-    if (v.x < 51.5 && v.z >= 6.4 && wp.z <= HWY_Z_MID + 0.35 && wp.x >= 50.5) {
+    // East-Dock Mutex: prevent approaching SHUTTER_IN loaders (EX(51.2)) from sandwiching at Shutter Door (never trap vehicles already at EX(53.0) exiting North!)
+    if (v.x < EX(51.5) && v.z >= 6.4 && wp.z <= HWY_Z_MID + 0.35 && wp.x >= EX(50.5)) {
       const isPutLoader = v.state === 'to_pickup' && v.task?.kind === 'put';
       const maxCheckZ = isPutLoader ? 8.3 : 7.25;
       const eastDockBusy = sim.vehicles.some((o) => {
         if (o.uid === v.uid || o.z < 4.9 || o.z > maxCheckZ) return false;
-        return isPutLoader ? o.x >= 51.0 : o.x >= 49.6;
+        return isPutLoader ? o.x >= EX(51.0) : o.x >= EX(49.6);
       });
       if (eastDockBusy) {
         v.blockWait = (v.blockWait || 0) + dt;
+        v.holdReason = 'dockMutex';
         return;
       }
     }
@@ -996,6 +1063,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       });
       if (oppWideOnHwy) {
         v.blockWait = (v.blockWait || 0) + dt;
+        v.holdReason = 'oppWideDir';
         return;
       }
     }
@@ -1013,6 +1081,14 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
         if (v.heldAisle && o.waypoints.some((w) => w.lockKey === v.heldAisle)) return false;
         const oAabb = getVehicleWorldAABB(o.x, o.z, o.yaw, o.carryingSpec);
         if (oAabb.maxX > wallMinX && oAabb.minX < wallMaxX && oAabb.maxZ > 4.9 && oAabb.minZ < targetMaxZ) return true;
+        // v10: an approaching wide crosswise load on the Highway band will need our exit lane -- don't step out in front of it
+        // (only for exits onto the 5.45 lane -- a wall vehicle crossing to 7.95 already has priority over the wide load via oExitingWall)
+        if (wp.z < HWY_Z_OUT - 0.3 && !o.bypassing && isWideCrosswise(o.carryingSpec) && oAabb.maxZ > 4.6 && oAabb.minZ < targetMaxZ) {
+          const oWpH = o.waypoints && o.waypoints[o.wpIdx];
+          const oDir = oWpH && Math.abs(oWpH.x - o.x) > 0.3 ? Math.sign(oWpH.x - o.x) : Math.sign(Math.sin(o.yaw || 0));
+          const ahead = (v.x - o.x) * oDir;
+          if (oDir !== 0 && ahead > -(spanHalf + o.carryingSpec.halfX + 0.4) && ahead < 14.0) return true;
+        }
         // Also yield if an adjacent vertical aisle occupant is actively exiting past the mouth (z <= 12.5) within our swing span
         const oWp = o.waypoints && o.waypoints[o.wpIdx];
         if (wp.z >= HWY_Z_OUT - 0.3 && o.heldAisle && !o.heldAisle.startsWith('hwy_bay:') && oWp && oWp.z < o.z && o.z <= 10.0) {
@@ -1023,6 +1099,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       });
       if (exitLaneBusy) {
         v.blockWait = (v.blockWait || 0) + dt;
+        v.holdReason = 'wallPullThrough';
         return;
       }
     }
@@ -1044,6 +1121,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       });
       if (mouthBusy) {
         v.blockWait = (v.blockWait || 0) + dt;
+        v.holdReason = 'aisleMouth';
         return;
       }
     }
@@ -1061,6 +1139,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
       });
       if (hwyOutBusy) {
         v.blockWait = (v.blockWait || 0) + dt;
+        v.holdReason = 'southCrossing';
         if (!isWideCrosswise(v.carryingSpec) && v.blockWait > 1.5 && tryStartBypass(v, 4, true)) return;
         return;
       }
@@ -1114,6 +1193,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
     }
     if (guard.blocked) {
       v.blockWait = (v.blockWait || 0) + dt;
+      v.holdReason = `guard:${guard.reason}:${guard.by ? guard.by.id : '-'}`;
       // If an aisle wait buffer (ax - 1.30, 9.95) is blocked by a neighbor/bypasser while the aisle itself is unlocked, skip the buffer and enter the aisle directly
       const nextWp = v.waypoints[v.wpIdx + 1];
       if (!v.bypassing && wp.lockKey && Math.abs(wp.z - 9.95) < 0.2 && nextWp && nextWp.aisle === wp.aisle && !sim.aisleOccupant.has(wp.lockKey) && v.blockWait > 1.2) {
@@ -1151,6 +1231,7 @@ export function createTrafficEngine({ sim, setSlotCargo, attachCargoToVehicle, c
     }
 
     v.blockWait = 0;
+    v.holdReason = null;
     v.x = nx;
     v.z = nz;
     v.yaw = chosenYaw;
