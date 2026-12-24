@@ -1,0 +1,69 @@
+{
+  "default": "rev02_1",
+  "versions": [
+    {
+      "key": "rev02_1",
+      "label": "Rev 02.1 (Latest \u00b7 5 Bending Moves)",
+      "short_label": "Rev 02.1",
+      "subtitle_tag": "5 L2A3 Bending-Mitigation Moves \u00b7 4-Zone Official",
+      "layout": "titan",
+      "live_supported": true,
+      "is_latest": true,
+      "locations": 221,
+      "slot_cap": 500,
+      "strict_slots_used": 421,
+      "phys_slots_used": 416,
+      "strict_spare_slots": 79,
+      "units": 225,
+      "mass_kg": 146316.9
+    },
+    {
+      "key": "rev02_0",
+      "label": "Rev 02.0 (4-Zone + Z1R6=9 Bays)",
+      "short_label": "Rev 02.0",
+      "subtitle_tag": "Zoning Harmonized + Z1R6 9-Bay Archive",
+      "layout": "titan",
+      "live_supported": false,
+      "is_latest": false,
+      "locations": 221,
+      "slot_cap": 500,
+      "strict_slots_used": 419,
+      "phys_slots_used": 416,
+      "strict_spare_slots": 81,
+      "units": 225,
+      "mass_kg": 146316.9
+    },
+    {
+      "key": "rev01_17",
+      "label": "Rev 01.17 (Titan CAD \u00b7 Z1R6=8 Bays)",
+      "short_label": "Rev 01.17",
+      "subtitle_tag": "Initial Titan Dec 11 CAD \u00b7 Z1R6 8-Bay Archive",
+      "layout": "titan",
+      "live_supported": false,
+      "is_latest": false,
+      "locations": 219,
+      "slot_cap": 496,
+      "strict_slots_used": 419,
+      "phys_slots_used": 416,
+      "strict_spare_slots": 77,
+      "units": 225,
+      "mass_kg": 146316.9
+    },
+    {
+      "key": "rev01_15",
+      "label": "Rev 01.15 (Legacy Row 1\u201312 Layout)",
+      "short_label": "Rev 01.15",
+      "subtitle_tag": "Legacy Pre-Titan CAD (Row 1\u201312) Archive",
+      "layout": "legacy_v9",
+      "live_supported": false,
+      "is_latest": false,
+      "locations": 221,
+      "slot_cap": 500,
+      "strict_slots_used": 418,
+      "phys_slots_used": 416,
+      "strict_spare_slots": 82,
+      "units": 225,
+      "mass_kg": 146316.9
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 import hmac
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -12,14 +13,31 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 MASTER_PATH = os.path.join(APP_DIR, "rack_master.json")
+VERSIONS_PATH = os.path.join(APP_DIR, "versions.json")
 
 with open(MASTER_PATH, "r", encoding="utf-8") as _f:
     MASTER = json.load(_f)
 
-LOCATIONS = MASTER["locations"]
-SKUS = MASTER["skus"]
-DAYS = MASTER["days"]
-META = MASTER["meta"]
+MASTERS = {}
+if os.path.exists(VERSIONS_PATH):
+    with open(VERSIONS_PATH, "r", encoding="utf-8") as _vf:
+        VERSIONS_MANIFEST = json.load(_vf)
+    DEFAULT_VER = VERSIONS_MANIFEST.get("default", "rev02_1")
+    for _v in VERSIONS_MANIFEST.get("versions", []):
+        _vp = os.path.join(APP_DIR, "versions", _v["key"], "rack_master.json")
+        if os.path.exists(_vp):
+            with open(_vp, "r", encoding="utf-8") as _mf:
+                MASTERS[_v["key"]] = json.load(_mf)
+else:
+    DEFAULT_VER = MASTER.get("meta", {}).get("version", "rev02_1")
+    VERSIONS_MANIFEST = {"default": DEFAULT_VER, "versions": []}
+if DEFAULT_VER not in MASTERS:
+    MASTERS[DEFAULT_VER] = MASTER
+
+LOCATIONS = MASTERS[DEFAULT_VER]["locations"]
+SKUS = MASTERS[DEFAULT_VER]["skus"]
+DAYS = MASTERS[DEFAULT_VER]["days"]
+META = MASTERS[DEFAULT_VER]["meta"]
 
 OPENMES_URL = os.getenv("OPENMES_URL", "https://openmes.my-edu.my").rstrip("/")
 OPENMES_HOST_HDR = os.getenv("OPENMES_HOST_HEADER", "").strip()
@@ -78,12 +96,17 @@ def fetch_openmes_live(force: bool = False) -> dict:
         ln = s.get("lot_number")
         if not ln:
             continue
-        lot_map[ln] = {
+        qty = float(s.get("quantity") or 0.0)
+        # Map both exact "{loc}-S1" and rebound "{loc}-S1-{tag}" lots to their canonical slot key, keeping active (>0) entries
+        base_ln = re.sub(r"^(.*-S[12])-[A-Za-z0-9_]+$", r"\1", ln)
+        entry = {
             "lot_number": ln,
             "location_id": s.get("warehouse_code"),
             "tag": s.get("material_code"),
-            "qty": float(s.get("quantity") or 0.0),
+            "qty": qty,
         }
+        if base_ln not in lot_map or qty > 1e-6:
+            lot_map[base_ln] = entry
 
     result = {
         "warehouses_count": len(warehouses),
@@ -95,11 +118,21 @@ def fetch_openmes_live(force: bool = False) -> dict:
     return result
 
 
-def build_state(mode: str, force_refresh: bool = False) -> dict:
+def build_state(mode: str, rev: str | None = None, force_refresh: bool = False) -> dict:
+    rev_key = rev if rev in MASTERS else DEFAULT_VER
+    master = MASTERS[rev_key]
+    locs_master = master["locations"]
+    skus_master = master["skus"]
+    days_master = master["days"]
+    meta_master = master["meta"]
+
+    if not meta_master.get("live_supported") and mode == "live":
+        mode = "day0"
+
     live_connected = False
     live_error = None
     fetched_at = None
-    warehouses_count = len(LOCATIONS)
+    warehouses_count = len(locs_master)
 
     if mode == "live":
         try:
@@ -110,16 +143,16 @@ def build_state(mode: str, force_refresh: bool = False) -> dict:
             live_connected = True
         except Exception as exc:
             live_error = str(exc)
-            lot_map = DAYS["0"]["lots"]
+            lot_map = days_master["0"]["lots"]
     else:
         day_num = mode.replace("day", "") if mode.startswith("day") else "0"
-        if day_num not in DAYS:
+        if day_num not in days_master:
             day_num = "0"
-        lot_map = DAYS[day_num]["lots"]
+        lot_map = days_master[day_num]["lots"]
 
     # Aggregate lot_map by location and by SKU
-    sku_qty = {tag: 0.0 for tag in SKUS}
-    sku_units = {tag: 0 for tag in SKUS}
+    sku_qty = {tag: 0.0 for tag in skus_master}
+    sku_units = {tag: 0 for tag in skus_master}
 
     enriched_locs = []
     total_units = 0
@@ -130,7 +163,7 @@ def build_state(mode: str, force_refresh: bool = False) -> dict:
     freed_locs = 0
     swl_breaches = 0
 
-    for loc in LOCATIONS:
+    for loc in locs_master:
         lid = loc["location_id"]
         s1_lot = lot_map.get(f"{lid}-S1")
         s2_lot = lot_map.get(f"{lid}-S2")
@@ -204,7 +237,7 @@ def build_state(mode: str, force_refresh: bool = False) -> dict:
 
     enriched_skus = []
     reorder_alerts = 0
-    for tag, s in SKUS.items():
+    for tag, s in skus_master.items():
         d0_qty = float(s["burndown"]["0"]["qty"])
         rem_q = round(sku_qty[tag], 3)
         pct_left = round((rem_q / d0_qty * 100.0), 1) if d0_qty > 0 else 0.0
@@ -220,9 +253,11 @@ def build_state(mode: str, force_refresh: bool = False) -> dict:
             "reorder_alert": is_alert,
         })
 
-    slot_cap = META["audit_baseline"]["slot_cap"]
+    slot_cap = meta_master["audit_baseline"]["slot_cap"]
     return {
         "mode": mode,
+        "version": rev_key,
+        "versions": VERSIONS_MANIFEST,
         "live_connected": live_connected,
         "live_error": live_error,
         "fetched_at": fetched_at,
@@ -240,7 +275,7 @@ def build_state(mode: str, force_refresh: bool = False) -> dict:
             "swl_breaches": swl_breaches,
             "reorder_alerts": reorder_alerts,
         },
-        "meta": META,
+        "meta": meta_master,
         "locations": enriched_locs,
         "skus": enriched_skus,
     }
@@ -285,11 +320,15 @@ class RackHandler(BaseHTTPRequestHandler):
         if p == "/api/health":
             self.send_json(200, {"status": "ok"}, head_only=head_only)
             return
+        if p == "/api/versions":
+            self.send_json(200, VERSIONS_MANIFEST, head_only=head_only)
+            return
         if p == "/api/rack-state":
             qs = urllib.parse.parse_qs(parsed.query)
             mode = (qs.get("mode") or ["live"])[0]
+            rev = (qs.get("rev") or [DEFAULT_VER])[0]
             force = (qs.get("refresh") or ["0"])[0] == "1"
-            self.send_json(200, build_state(mode, force_refresh=force), head_only=head_only)
+            self.send_json(200, build_state(mode, rev=rev, force_refresh=force), head_only=head_only)
             return
         if p in ("/", "/index.html"):
             self.send_file("index.html", "text/html; charset=utf-8", head_only=head_only)
@@ -300,7 +339,7 @@ class RackHandler(BaseHTTPRequestHandler):
         if p == "/app.js":
             self.send_file("app.js", "application/javascript; charset=utf-8", head_only=head_only)
             return
-        if p in ("/sim3d.js", "/sim-geometry.js", "/sim-meshes.js", "/sim-traffic.js", "/sim-skate.js"):
+        if p in ("/sim3d.js", "/sim3d_v9.js", "/sim-geometry.js", "/sim-meshes.js", "/sim-traffic.js", "/sim-skate.js"):
             self.send_file(p.lstrip("/"), "application/javascript; charset=utf-8", head_only=head_only)
             return
         if p == "/robots.txt":
@@ -361,14 +400,41 @@ class RackHandler(BaseHTTPRequestHandler):
             return
 
         day = str(body.get("day", "0"))
+        rev = str(body.get("rev") or DEFAULT_VER)
+        if rev != DEFAULT_VER:
+            self.send_json(400, {"error": f"Admin sync only allowed on latest baseline ({DEFAULT_VER})"})
+            return
         if day not in DAYS:
             self.send_json(400, {"error": "day must be 0..5"})
             return
 
+        active_nums = {lt["lot_number"] for lt in DAYS[day]["lots"].values()}
+        stale_payload = []
+        rebound_map = {}
+        try:
+            cur_live = fetch_openmes_live(force=True)
+            for base_ln, sl in cur_live.get("lots", {}).items():
+                target_lt = DAYS[day]["lots"].get(base_ln)
+                conflict = bool(target_lt and sl.get("tag") != target_lt["tag"])
+                if conflict:
+                    rebound_map[base_ln] = f"{base_ln}-{target_lt['tag']}"
+                if (base_ln not in active_nums or conflict) and float(sl.get("qty") or 0) > 1e-6:
+                    stale_payload.append({
+                        "material_code": sl["tag"],
+                        "lot_number": sl["lot_number"],
+                        "warehouse_code": sl["location_id"],
+                        "quantity_available": 0.0,
+                        "unit_of_measure": "pcs",
+                        "status": "consumed",
+                        "supplier_reference": "superseded_lot",
+                    })
+        except Exception:
+            pass
+
         lots_payload = [
             {
                 "material_code": lt["tag"],
-                "lot_number": lt["lot_number"],
+                "lot_number": rebound_map.get(lt["lot_number"], lt["lot_number"]),
                 "warehouse_code": lt["location_id"],
                 "quantity_available": lt["qty"],
                 "unit_of_measure": "pcs",
@@ -376,7 +442,7 @@ class RackHandler(BaseHTTPRequestHandler):
                 "supplier_reference": f"{lt['unit_wt_kg']}kg|{next((l['slot_mode'] for l in LOCATIONS if l['location_id']==lt['location_id']), '')}|{lt['slot_pos']}",
             }
             for lt in DAYS[day]["lots"].values()
-        ]
+        ] + stale_payload
         try:
             res = openmes_request("POST", "/api/v1/erp/material-lots/import", {"strategy": "update_or_create", "lots": lots_payload})
             _LIVE_CACHE["ts"] = 0.0

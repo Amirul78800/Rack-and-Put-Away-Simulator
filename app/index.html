@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 02.0)</title>
+  <title>Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 02.1)</title>
   <meta name="description" content="Interactive 2D floor map, rack-by-rack elevation, 3D warehouse visualizer, SWL capacity checker, and 5-day buffer burn-down connected live to OpenMES for Level 2 Area 3 (221 rack-levels, 500 slots, 58 SKUs)." />
   <meta name="keywords" content="warehouse rack visualizer, OpenMES, Level 2 Area 3, 5D buffer, pallet racking, SWL load capacity, cantilever racking, 3D warehouse map" />
   <meta name="author" content="Amirul" />
@@ -14,7 +14,7 @@
 
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Level 2 Area 3 Rack Visualizer" />
-  <meta property="og:title" content="Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 02.0)" />
+  <meta property="og:title" content="Level 2 Area 3 — 2D/3D Rack &amp; Putaway Visualizer (Rev 02.1)" />
   <meta property="og:description" content="Live OpenMES-connected 2D/3D warehouse rack map covering 221 rack-levels, 500 pallet slots, SWL margins, SPAN locks, and 5-day consumption playback." />
   <meta property="og:url" content="https://rack.my-edu.my/" />
 
@@ -43,7 +43,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=14" />
+  <link rel="stylesheet" href="/styles.css?v=15" />
   <script type="importmap">
     {
       "imports": {
@@ -59,11 +59,21 @@
       <div class="brand-badge">L2A3</div>
       <div>
         <h1>Level 2 Area 3 — 5D Racking &amp; Putaway Visualizer</h1>
-        <p class="subtitle">Rev 02.0 · 221 Rack-Levels · 500 Slots · Live OpenMES Integration</p>
+        <p class="subtitle" id="header-subtitle">Rev 02.1 · 221 Rack-Levels · 500 Slots · Live OpenMES Integration</p>
       </div>
     </div>
 
     <div class="mode-controls">
+      <div class="version-wrap" title="Switch between latest baseline (Rev 02.1) and archived revisions">
+        <label for="version-select">Version</label>
+        <select id="version-select" aria-label="Racking Revision">
+          <option value="rev02_1">Rev 02.1 (Latest · 5 Bending Moves)</option>
+          <option value="rev02_0">Rev 02.0 (4-Zone + Z1R6=9 Bays)</option>
+          <option value="rev01_17">Rev 01.17 (Titan CAD · Z1R6=8 Bays)</option>
+          <option value="rev01_15">Rev 01.15 (Legacy Row 1–12 Layout)</option>
+        </select>
+      </div>
+
       <div class="mode-pills" role="group" aria-label="Data Mode">
         <button id="btn-mode-live" class="pill active" data-mode="live">
           <span class="dot live-dot" id="live-dot"></span> LIVE OpenMES
@@ -88,7 +98,7 @@
     <div class="kpi-card">
       <span class="kpi-label">Locations</span>
       <strong id="kpi-locations" class="kpi-val">221</strong>
-      <span class="kpi-sub">500 total slot cap</span>
+      <span class="kpi-sub" id="kpi-slot-sub">500 total slot cap</span>
     </div>
     <div class="kpi-card">
       <span class="kpi-label">Active Units</span>
@@ -98,7 +108,7 @@
     <div class="kpi-card">
       <span class="kpi-label">Active Mass</span>
       <strong id="kpi-mass" class="kpi-val">—</strong>
-      <span class="kpi-sub">Day 0 baseline: 146,316.9 kg</span>
+      <span class="kpi-sub" id="kpi-mass-sub">Day 0 baseline: 146,316.9 kg</span>
     </div>
     <div class="kpi-card">
       <span class="kpi-label">Strict Slots Used</span>
@@ -133,7 +143,7 @@
         <option value="all">All PNM Kits (58 SKUs)</option>
       </select>
       <select id="status-filter">
-        <option value="all">All Locations (221)</option>
+        <option value="all" id="opt-all-locs">All Locations (221)</option>
         <option value="occupied">Occupied Only</option>
         <option value="spare">Spare / Empty Only</option>
         <option value="span">SPAN (&gt;1.2 m)</option>
@@ -155,7 +165,7 @@
     <div class="stage-pane">
       <!-- 2D VIEW -->
       <div id="view-2d" class="view-panel">
-        <div class="legend-bar">
+        <div class="legend-bar" id="legend-bar">
           <span><i class="swatch sw-z1"></i>Zone 1 (Orange · Z1R1–9)</span>
           <span><i class="swatch sw-z2"></i>Zone 2 (Green · Z2R1–6)</span>
           <span><i class="swatch sw-fl3"></i>Zone 3A/3B Floor (Blue · Z3R1–2, Z3R4–5)</span>
@@ -164,7 +174,7 @@
           <span><i class="swatch sw-spare"></i>Spare / Emptied</span>
         </div>
 
-        <div class="highway-banner">
+        <div class="highway-banner" id="highway-banner">
           <span>⬅ MAIN TRANSPORT HIGHWAY (Rack 01 End — Heavy Items &amp; Priority Pick Access)</span>
           <span class="hwy-note">Z1R1–Z1R9 Orange 2.7×1.2m (Z1R2 L2-Only) · Z2R1–Z2R6 Green 3.3×1.2m · Z3R1–Z3R2 &amp; Z3R4–Z3R5 Blue Floor · CANT1–3 Purple NE</span>
         </div>
@@ -320,6 +330,6 @@
     </div>
   </div>
 
-  <script type="module" src="/app.js?v=14"></script>
+  <script type="module" src="/app.js?v=15"></script>
 </body>
 </html>

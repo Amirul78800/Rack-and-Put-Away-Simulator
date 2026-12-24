@@ -788,21 +788,22 @@ export function createSimulationController({ container, getData, getTheme, onSel
 
   if (dom.scenario) {
     dom.scenario.addEventListener('change', () => {
+      if (!sim.active) return;
       sim.scenario = dom.scenario.value;
       resetScenario();
     });
   }
-  dom.jackDec?.addEventListener('click', () => adjustFleet(-1, 0));
-  dom.jackInc?.addEventListener('click', () => adjustFleet(1, 0));
-  dom.stackDec?.addEventListener('click', () => adjustFleet(0, -1));
-  dom.stackInc?.addEventListener('click', () => adjustFleet(0, 1));
-  dom.speedSel?.addEventListener('change', () => { sim.speed = Number(dom.speedSel.value) || 2; });
-  dom.camOverview?.addEventListener('click', () => setCameraPreset('overview'));
-  dom.camShutter?.addEventListener('click', () => setCameraPreset('shutter'));
-  dom.camAisles?.addEventListener('click', () => setCameraPreset('aisles'));
+  dom.jackDec?.addEventListener('click', () => { if (sim.active) adjustFleet(-1, 0); });
+  dom.jackInc?.addEventListener('click', () => { if (sim.active) adjustFleet(1, 0); });
+  dom.stackDec?.addEventListener('click', () => { if (sim.active) adjustFleet(0, -1); });
+  dom.stackInc?.addEventListener('click', () => { if (sim.active) adjustFleet(0, 1); });
+  dom.speedSel?.addEventListener('change', () => { if (sim.active) sim.speed = Number(dom.speedSel.value) || 2; });
+  dom.camOverview?.addEventListener('click', () => { if (sim.active) setCameraPreset('overview'); });
+  dom.camShutter?.addEventListener('click', () => { if (sim.active) setCameraPreset('shutter'); });
+  dom.camAisles?.addEventListener('click', () => { if (sim.active) setCameraPreset('aisles'); });
 
   dom.playBtn?.addEventListener('click', () => {
-    if (!sim.initialized) return;
+    if (!sim.active || !sim.initialized) return;
     if (sim.taskQueue.length === 0 && sim.vehicles.every((v) => v.state === 'idle')) {
       resetScenario();
     }
@@ -810,7 +811,7 @@ export function createSimulationController({ container, getData, getTheme, onSel
     dom.playBtn.textContent = sim.running ? '⏸ Pause' : '▶ Play';
   });
 
-  dom.resetBtn?.addEventListener('click', () => resetScenario());
+  dom.resetBtn?.addEventListener('click', () => { if (sim.active) resetScenario(); });
 
   return {
     async activate() {
@@ -831,7 +832,7 @@ export function createSimulationController({ container, getData, getTheme, onSel
       applySceneTheme(theme);
     },
     onDataUpdated() {
-      if (sim.initialized && sim.simTimeSec === 0) {
+      if (sim.initialized) {
         buildStaticRacksFromData();
         resetScenario();
       }

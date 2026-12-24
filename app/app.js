@@ -1,10 +1,24 @@
+const IS_STATIC = false;
+
 let THREE = null;
 let OrbitControls = null;
+const simCtrls = { titan: null, legacy_v9: null };
+const simPromises = { titan: null, legacy_v9: null };
 let simCtrl = null;
-let simModulePromise = null;
+
+function readInitialRev() {
+  try {
+    const p = new URLSearchParams(window.location.search).get('rev');
+    if (p) return p;
+  } catch (e) {}
+  return 'rev02_1';
+}
 
 const state = {
-  mode: 'live',
+  mode: IS_STATIC ? 'day0' : 'live',
+  rev: readInitialRev(),
+  defaultRev: 'rev02_1',
+  versions: null,
   view: '2d',
   search: '',
   kit: 'all',
@@ -16,6 +30,8 @@ const state = {
 };
 
 const els = {
+  versionSelect: document.getElementById('version-select'),
+  headerSubtitle: document.getElementById('header-subtitle'),
   btnLive: document.getElementById('btn-mode-live'),
   btnPlayback: document.getElementById('btn-mode-playback'),
   liveDot: document.getElementById('live-dot'),
@@ -26,6 +42,8 @@ const els = {
   btnThemeToggle: document.getElementById('btn-theme-toggle'),
   btnAdminToggle: document.getElementById('btn-admin-toggle'),
   liveBanner: document.getElementById('live-banner'),
+  legendBar: document.getElementById('legend-bar'),
+  highwayBanner: document.getElementById('highway-banner'),
   kitFilter: document.getElementById('kit-filter'),
   statusFilter: document.getElementById('status-filter'),
   colorMode: document.getElementById('color-mode'),
@@ -44,6 +62,13 @@ const els = {
   btnAdminCancel: document.getElementById('btn-admin-cancel'),
   btnAdminSubmit: document.getElementById('btn-admin-submit'),
 };
+
+function isLegacyLayout(d = state.data) {
+  if (!d) return state.rev === 'rev01_15';
+  if (d.meta?.layout === 'legacy_v9') return true;
+  if (d.meta?.layout === 'titan') return false;
+  return Boolean(d.locations?.some((l) => Boolean(l.row_num)));
+}
 
 function fmtNum(n, dec = 0) {
   return Number(n || 0).toLocaleString('en-US', {
@@ -109,6 +134,13 @@ function modeColor(loc) {
     return loc.active_units < loc.units_on_level ? '#f59e0b' : '#22c55e';
   }
   if (state.colorMode === 'zone') {
+    if (isLegacyLayout()) {
+      if (loc.location_id.startsWith('CANT')) return '#16a34a';
+      if (loc.location_id.startsWith('HWY')) return '#06b6d4';
+      if (loc.row_num && loc.row_num <= 6) return '#2563eb';
+      if (loc.row_num && loc.row_num <= 10) return '#c026d3';
+      return '#eab308';
+    }
     if (loc.zone === 'Zone 1' || loc.zone_num === 1) return '#ea580c';
     if (loc.zone === 'Zone 2' || loc.zone_num === 2) return '#16a34a';
     if (loc.zone === 'Zone 4' || loc.zone_num === 4 || loc.slot_mode === 'CANT') return '#9333ea';
@@ -165,10 +197,27 @@ function matchesLocation(loc, skuMap) {
 function renderKPIs() {
   const d = state.data;
   const s = d.summary;
+  const revLabel = d.meta?.version_label || state.rev;
+  const isLatest = (d.meta?.version || state.rev) === state.defaultRev;
+  const liveSupported = !IS_STATIC && Boolean(d.meta?.live_supported ?? isLatest);
+
+  document.title = `Level 2 Area 3 — 2D/3D Rack & Putaway Visualizer (${revLabel})`;
+  if (els.headerSubtitle) {
+    const modeTag = IS_STATIC ? 'Static Cloudflare Demo' : (liveSupported ? 'Live OpenMES Integration' : 'Archived Snapshot (Read-Only)');
+    els.headerSubtitle.textContent = `${revLabel} · ${fmtNum(d.locations.length)} Rack-Levels · ${fmtNum(s.slot_cap)} Slots · ${modeTag}`;
+  }
+
   document.getElementById('kpi-locations').textContent = fmtNum(s.warehouses_count);
+  const slotSub = document.getElementById('kpi-slot-sub');
+  if (slotSub) slotSub.textContent = `${fmtNum(s.slot_cap)} total slot cap`;
   document.getElementById('kpi-units').textContent = fmtNum(s.active_units);
   document.getElementById('kpi-pieces').textContent = `${fmtNum(s.total_pieces, 1)} pcs`;
   document.getElementById('kpi-mass').textContent = `${fmtNum(s.active_mass_kg, 1)} kg`;
+  const massSub = document.getElementById('kpi-mass-sub');
+  if (massSub) massSub.textContent = `Day 0 baseline: ${fmtNum(d.meta?.audit_baseline?.mass_kg || 146316.9, 1)} kg`;
+  const allOpt = document.getElementById('opt-all-locs');
+  if (allOpt) allOpt.textContent = `All Locations (${fmtNum(d.locations.length)})`;
+
   const pct = ((s.strict_slots_used / s.slot_cap) * 100).toFixed(1);
   document.getElementById('kpi-strict').textContent = `${s.strict_slots_used} / ${s.slot_cap} (${pct}%)`;
   document.getElementById('kpi-phys').textContent = `Physical: ${s.phys_slots_used} slots`;
@@ -179,7 +228,22 @@ function renderKPIs() {
   brEl.className = `kpi-val ${s.swl_breaches > 0 ? 'accent-red' : 'accent-green'}`;
   document.getElementById('kpi-alerts').textContent = `Reorder watch (<=25%): ${s.reorder_alerts}`;
 
-  if (d.mode === 'live') {
+  if (els.btnLive && !IS_STATIC) {
+    els.btnLive.disabled = !liveSupported;
+    els.btnLive.title = liveSupported ? 'Connect to Live OpenMES' : `Live OpenMES only runs ${state.defaultRev}`;
+  }
+  if (els.btnAdminToggle && !IS_STATIC) {
+    els.btnAdminToggle.disabled = !liveSupported;
+  }
+
+  const isPlayback = d.mode.startsWith('day') && (!IS_STATIC || d.mode !== 'day0');
+  if (!isLatest) {
+    const dayTxt = d.mode.startsWith('day') ? `end-of-Day ${d.mode.replace('day', '')}` : 'Day 0';
+    els.liveDot.classList.toggle('offline', !IS_STATIC);
+    els.liveBanner.innerHTML = `<span><strong>Archived Snapshot:</strong> Viewing <strong>${escapeHtml(revLabel)}</strong> (${escapeHtml(dayTxt)}, read-only). Current active baseline is Rev 02.1.</span><button type="button" class="banner-link" id="btn-jump-latest">Switch to Rev 02.1 (Latest)</button>`;
+    els.liveBanner.classList.remove('hidden');
+    document.getElementById('btn-jump-latest')?.addEventListener('click', () => switchVersion(state.defaultRev));
+  } else if (!IS_STATIC && d.mode === 'live') {
     els.liveDot.classList.toggle('offline', !d.live_connected);
     if (d.live_error) {
       els.liveBanner.textContent = `OpenMES live fetch fallback (${d.live_error}) — showing Day 0 baseline.`;
@@ -187,15 +251,113 @@ function renderKPIs() {
     } else {
       els.liveBanner.classList.add('hidden');
     }
-  } else {
-    els.liveBanner.textContent = `Playback Mode: Viewing end-of-Day ${d.mode.replace('day', '')} simulation snapshot (not modifying OpenMES).`;
+  } else if (isPlayback) {
+    els.liveBanner.textContent = `Playback Mode: Viewing end-of-Day ${d.mode.replace('day', '')} simulation snapshot${IS_STATIC ? ' (Static Demo)' : ' (not modifying OpenMES)'}.`;
     els.liveBanner.classList.remove('hidden');
+  } else {
+    els.liveDot.classList.remove('offline');
+    els.liveBanner.classList.add('hidden');
   }
 }
 
 function render2D() {
   const d = state.data;
   const skuMap = Object.fromEntries(d.skus.map((s) => [s.tag, s]));
+  const legacy = isLegacyLayout(d);
+
+  if (els.legendBar) {
+    els.legendBar.innerHTML = legacy
+      ? `<span><i class="swatch sw-row1"></i>Zone 1 Selective (Rows 1–6)</span>
+         <span><i class="swatch sw-row2"></i>Zone 2 Selective (Rows 7–10)</span>
+         <span><i class="swatch sw-fl3-y"></i>Zone 2 Floor-Only (Rows 11–12)</span>
+         <span><i class="swatch sw-hwy-c"></i>Highway Floor (HWY-FLOOR)</span>
+         <span><i class="swatch sw-cant-g"></i>Zone 3 Cantilever (6.1m)</span>
+         <span><i class="swatch sw-span"></i>SPAN Mode (&gt;1.2m)</span>
+         <span><i class="swatch sw-spare"></i>Spare / Emptied</span>`
+      : `<span><i class="swatch sw-z1"></i>Zone 1 (Orange · Z1R1–9)</span>
+         <span><i class="swatch sw-z2"></i>Zone 2 (Green · Z2R1–6)</span>
+         <span><i class="swatch sw-fl3"></i>Zone 3A/3B Floor (Blue · Z3R1–2, Z3R4–5)</span>
+         <span><i class="swatch sw-cant"></i>Zone 4 Cantilever (Purple · CANT1–3)</span>
+         <span><i class="swatch sw-span"></i>SPAN Mode (&gt;1.2m)</span>
+         <span><i class="swatch sw-spare"></i>Spare / Emptied</span>`;
+  }
+  if (els.highwayBanner) {
+    els.highwayBanner.innerHTML = legacy
+      ? `<span>⬅ MAIN TRANSPORT HIGHWAY (Legacy Rev 01.15 · Row 01 End)</span>
+         <span class="hwy-note">Rows 1–6 Blue (2.7×1.2m) · Rows 7–10 Magenta (3.3×1.2m) · Rows 11–12 Floor (4.0×1.5m) · CANT-R01–03 &amp; HWY-FLOOR</span>`
+      : `<span>⬅ MAIN TRANSPORT HIGHWAY (Rack 01 End — Heavy Items &amp; Priority Pick Access)</span>
+         <span class="hwy-note">Z1R1–Z1R9 Orange 2.7×1.2m (Z1R2 L2-Only) · Z2R1–Z2R6 Green 3.3×1.2m · Z3R1–Z3R2 &amp; Z3R4–Z3R5 Blue Floor · CANT1–3 Purple NE</span>`;
+  }
+
+  if (legacy) {
+    const zones = [
+      { cls: 'zone-z3', title: 'Zone 1 — Blue Selective Racking (Rows 1–6 · 2.7×1.2 m · 2-Tier · 2,700 mm Frame)', rows: [1, 2, 3, 4, 5, 6] },
+      { cls: 'zone-z4', title: 'Zone 2 — Magenta Selective (Rows 7–10 · 3.3×1.2 m) & Yellow Floor (Rows 11–12 · 4.0×1.5 m)', rows: [7, 8, 9, 10, 11, 12] },
+      { cls: 'zone-z2', title: 'Zone 3 — Yellow Highway Floor Bays & Green 6.1 m Cantilever (3-Tier)', special: true },
+    ];
+    const byRow = {};
+    const zone3Groups = { 'CANT-R01': [], 'CANT-R02': [], 'CANT-R03': [], 'HWY-FLOOR': [] };
+    for (const loc of d.locations) {
+      if (loc.row_num) {
+        byRow[loc.row_num] = byRow[loc.row_num] || {};
+        byRow[loc.row_num][loc.bay] = byRow[loc.row_num][loc.bay] || [];
+        byRow[loc.row_num][loc.bay].push(loc);
+      } else if (loc.group_key in zone3Groups) {
+        zone3Groups[loc.group_key].push(loc);
+      }
+    }
+    let html = '';
+    for (const z of zones) {
+      html += `<div class="zone-section ${z.cls}"><div class="zone-title"><span>${escapeHtml(z.title)}</span></div>`;
+      if (!z.special) {
+        for (const rnum of z.rows) {
+          const bays = byRow[rnum] || {};
+          const bayKeys = Object.keys(bays).map(Number).sort((a, b) => a - b);
+          if (!bayKeys.length) continue;
+          const firstLoc = bays[bayKeys[0]]?.[0];
+          const rowLoad = Object.values(bays).flat().reduce((acc, l) => acc + l.active_mass_kg, 0);
+          const rowUnits = Object.values(bays).flat().reduce((acc, l) => acc + l.active_units, 0);
+          html += `<div class="row-block">
+            <div class="row-header">
+              <span>Row ${rnum} · ${escapeHtml(firstLoc?.rack_type || '')} · ${bayKeys.length} bays</span>
+              <span>${rowUnits} units · ${fmtNum(rowLoad, 1)} kg</span>
+            </div>
+            <div class="bays-strip">`;
+          for (const b of bayKeys) {
+            const levels = bays[b].slice().sort((x, y) => y.tier - x.tier);
+            const baySum = computeRackStoredSummary(levels);
+            html += `<div class="bay-col"><div class="bay-col-title">R${String(b).padStart(2, '0')}</div>`;
+            for (const loc of levels) html += renderLevelCard(loc, skuMap);
+            html += `<div class="bay-total">${escapeHtml(baySum.formula)}</div></div>`;
+          }
+          html += `</div></div>`;
+        }
+      } else {
+        html += `<div class="bays-strip">`;
+        const hwyFloors = zone3Groups['HWY-FLOOR'].slice().sort((a, b) => a.bay - b.bay);
+        for (const loc of hwyFloors) {
+          const baySum = computeRackStoredSummary([loc]);
+          html += `<div class="bay-col" style="min-width:165px"><div class="bay-col-title">${escapeHtml(loc.location_id)}</div>`;
+          html += renderLevelCard(loc, skuMap);
+          html += `<div class="bay-total">${escapeHtml(baySum.formula)}</div></div>`;
+        }
+        for (const gKey of ['CANT-R01', 'CANT-R02', 'CANT-R03']) {
+          const levels = zone3Groups[gKey].slice().sort((x, y) => y.tier - x.tier);
+          const baySum = computeRackStoredSummary(levels);
+          html += `<div class="bay-col" style="min-width:155px"><div class="bay-col-title">${gKey} (3-Tier)</div>`;
+          for (const loc of levels) html += renderLevelCard(loc, skuMap);
+          html += `<div class="bay-total">${escapeHtml(baySum.formula)}</div></div>`;
+        }
+        html += `</div>`;
+      }
+      html += `</div>`;
+    }
+    els.rackGridRoot.innerHTML = html;
+    for (const el of els.rackGridRoot.querySelectorAll('.level-card')) {
+      el.addEventListener('click', () => selectLocation(el.dataset.locId));
+    }
+    return;
+  }
 
   // Organize into Zone 1 (Orange), Zone 2 (Green), Zone 3A/3B Floor (Blue), Zone 4 Cantilever (Purple)
   const zones = [
@@ -533,6 +695,7 @@ async function render3D() {
 
   const d = state.data;
   const skuMap = Object.fromEntries(d.skus.map((s) => [s.tag, s]));
+  const legacy = isLegacyLayout(d);
 
   const rowZMap = {
     Z1R1: 0.0, Z1R2: 5.6, Z1R3: 8.0, Z1R4: 15.8, Z1R5: 18.2, Z1R6: 26.0,
@@ -548,39 +711,62 @@ async function render3D() {
 
   for (const loc of d.locations) {
     let x = 0, z = 0, w = 2.6, dep = 1.2, y = 0.4;
-    const rc = loc.row_code || loc.group_key;
-    if (rc in rowZMap) {
-      const pitchX = loc.zone_num === 1 ? 2.75 : (loc.zone_num === 2 ? 3.35 : 4.05);
-      w = loc.zone_num === 1 ? 2.65 : (loc.zone_num === 2 ? 3.25 : 3.95);
-      dep = loc.zone_num === 3 ? 1.5 : 1.2;
-      x = (loc.bay - 1) * pitchX;
-      z = rowZMap[rc];
-      y = loc.tier === 1 ? 0.55 : 2.15;
-    } else if (rc === 'Z1R7') {
-      w = 1.2;
-      dep = 2.65;
-      x = -4.2;
-      z = (loc.bay - 1) * 2.75;
-      y = loc.tier === 1 ? 0.55 : 2.15;
-    } else if (rc in southMap) {
-      const sm = southMap[rc];
-      w = 1.2;
-      dep = sm.dep;
-      x = sm.x;
-      z = sm.z0 + (loc.bay - 1) * sm.pitch;
-      y = loc.tier === 1 ? 0.55 : 2.15;
-    } else if (loc.location_id.startsWith('CANT')) {
-      w = 1.15;
-      dep = 5.55;
-      x = -8.5;
-      z = 36.0 + (loc.bay - 1) * 6.5;
-      y = 0.45 + (loc.tier - 1) * 1.05;
-    } else if (rc === 'Z3R4' || rc === 'Z3R5') {
-      w = rc === 'Z3R4' ? 2.1 : 1.2;
-      dep = rc === 'Z3R4' ? 5.8 : 7.5;
-      x = -8.5;
-      z = rc === 'Z3R4' ? 13.0 : 22.0;
-      y = 0.45;
+    if (legacy) {
+      if (loc.row_num) {
+        const pitchX = loc.row_num <= 6 ? 2.9 : (loc.row_num <= 10 ? 3.5 : 4.2);
+        w = loc.row_num <= 6 ? 2.6 : (loc.row_num <= 10 ? 3.2 : 3.9);
+        dep = loc.row_num >= 11 ? 1.5 : 1.2;
+        x = (loc.bay - 1) * pitchX;
+        z = (loc.row_num - 1) * 3.0;
+        y = loc.tier === 1 ? 0.55 : 2.1;
+      } else if (loc.location_id.startsWith('CANT-R')) {
+        w = 1.2;
+        dep = 6.1;
+        x = -8.5;
+        z = 19.0 + (loc.bay - 1) * 7.0;
+        y = 0.5 + (loc.tier - 1) * 1.1;
+      } else if (loc.location_id.startsWith('HWY-FLOOR-')) {
+        w = loc.location_id === 'HWY-FLOOR-01' ? 2.1 : 1.2;
+        dep = loc.location_id === 'HWY-FLOOR-01' ? 5.8 : 7.5;
+        x = -8.5;
+        z = loc.location_id === 'HWY-FLOOR-01' ? 3.0 : 11.0;
+        y = 0.45;
+      }
+    } else {
+      const rc = loc.row_code || loc.group_key;
+      if (rc in rowZMap) {
+        const pitchX = loc.zone_num === 1 ? 2.75 : (loc.zone_num === 2 ? 3.35 : 4.05);
+        w = loc.zone_num === 1 ? 2.65 : (loc.zone_num === 2 ? 3.25 : 3.95);
+        dep = loc.zone_num === 3 ? 1.5 : 1.2;
+        x = (loc.bay - 1) * pitchX;
+        z = rowZMap[rc];
+        y = loc.tier === 1 ? 0.55 : 2.15;
+      } else if (rc === 'Z1R7') {
+        w = 1.2;
+        dep = 2.65;
+        x = -4.2;
+        z = (loc.bay - 1) * 2.75;
+        y = loc.tier === 1 ? 0.55 : 2.15;
+      } else if (rc in southMap) {
+        const sm = southMap[rc];
+        w = 1.2;
+        dep = sm.dep;
+        x = sm.x;
+        z = sm.z0 + (loc.bay - 1) * sm.pitch;
+        y = loc.tier === 1 ? 0.55 : 2.15;
+      } else if (loc.location_id.startsWith('CANT')) {
+        w = 1.15;
+        dep = 5.55;
+        x = -8.5;
+        z = 36.0 + (loc.bay - 1) * 6.5;
+        y = 0.45 + (loc.tier - 1) * 1.05;
+      } else if (rc === 'Z3R4' || rc === 'Z3R5') {
+        w = rc === 'Z3R4' ? 2.1 : 1.2;
+        dep = rc === 'Z3R4' ? 5.8 : 7.5;
+        x = -8.5;
+        z = rc === 'Z3R4' ? 13.0 : 22.0;
+        y = 0.45;
+      }
     }
 
     const matched = matchesLocation(loc, skuMap);
@@ -600,20 +786,45 @@ async function render3D() {
   }
 }
 
-async function ensureSimController() {
-  if (simCtrl) return simCtrl;
-  if (!simModulePromise) {
-    simModulePromise = import('/sim3d.js?v=12').then((mod) => {
-      simCtrl = mod.createSimulationController({
-        container: document.getElementById('sim-container'),
+function getSimHost(eraKey) {
+  const root = document.getElementById('sim-container');
+  let el = document.getElementById(`sim-host-${eraKey}`);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = `sim-host-${eraKey}`;
+    el.style.width = '100%';
+    el.style.height = '100%';
+    root.appendChild(el);
+  }
+  for (const k of ['titan', 'legacy_v9']) {
+    const node = document.getElementById(`sim-host-${k}`);
+    if (node) node.classList.toggle('hidden', k !== eraKey);
+  }
+  return el;
+}
+
+async function ensureSimController(eraKey = (isLegacyLayout() ? 'legacy_v9' : 'titan')) {
+  const otherKey = eraKey === 'legacy_v9' ? 'titan' : 'legacy_v9';
+  if (simCtrls[otherKey]) simCtrls[otherKey].deactivate();
+  const host = getSimHost(eraKey);
+  if (simCtrls[eraKey]) {
+    simCtrl = simCtrls[eraKey];
+    return simCtrl;
+  }
+  if (!simPromises[eraKey]) {
+    const modPath = eraKey === 'legacy_v9' ? '/sim3d_v9.js?v=15' : '/sim3d.js?v=15';
+    simPromises[eraKey] = import(modPath).then((mod) => {
+      simCtrls[eraKey] = mod.createSimulationController({
+        container: host,
         getData: () => state.data,
         getTheme: () => document.documentElement.getAttribute('data-theme') || 'dark',
         onSelectLocation: (locId) => selectLocation(locId),
       });
+      simCtrl = simCtrls[eraKey];
       return simCtrl;
     });
   }
-  return simModulePromise;
+  return simPromises[eraKey];
 }
 
 function selectLocation(locId) {
@@ -629,7 +840,8 @@ function renderAll() {
   if (state.view === '2d') render2D();
   else if (state.view === '3d') render3D();
   else if (state.view === 'sim') {
-    ensureSimController().then((ctrl) => {
+    const era = isLegacyLayout() ? 'legacy_v9' : 'titan';
+    ensureSimController(era).then((ctrl) => {
       ctrl.onDataUpdated();
       ctrl.activate();
     });
@@ -637,11 +849,92 @@ function renderAll() {
   renderInspector();
 }
 
+function syncVersionSelect(manifest) {
+  if (!manifest || !manifest.versions || !els.versionSelect) return;
+  state.versions = manifest;
+  state.defaultRev = manifest.default || 'rev02_1';
+  if (!manifest.versions.some((v) => v.key === state.rev)) {
+    state.rev = state.defaultRev;
+  }
+  els.versionSelect.innerHTML = '';
+  for (const v of manifest.versions) {
+    const opt = document.createElement('option');
+    opt.value = v.key;
+    opt.textContent = v.label;
+    els.versionSelect.appendChild(opt);
+  }
+  els.versionSelect.value = state.rev;
+}
+
+function updateUrlRevParam() {
+  try {
+    const url = new URL(window.location.href);
+    if (state.rev === state.defaultRev) url.searchParams.delete('rev');
+    else url.searchParams.set('rev', state.rev);
+    window.history.replaceState({}, '', url.toString());
+  } catch (e) {}
+}
+
+async function switchVersion(nextRev) {
+  if (!nextRev || nextRev === state.rev) return;
+  state.rev = nextRev;
+  if (els.versionSelect) els.versionSelect.value = nextRev;
+  updateUrlRevParam();
+
+  const verMeta = state.versions?.versions?.find((v) => v.key === nextRev);
+  const supportsLive = !IS_STATIC && Boolean(verMeta ? verMeta.live_supported : nextRev === state.defaultRev);
+  if (!supportsLive && state.mode === 'live') {
+    state.mode = 'day0';
+    els.btnLive.classList.remove('active');
+    els.btnPlayback.classList.add('active');
+    els.sliderWrap.classList.remove('hidden');
+    els.daySlider.value = '0';
+    els.dayLabel.textContent = '0';
+  } else if (supportsLive && state.mode === 'day0') {
+    state.mode = 'live';
+    els.btnLive.classList.add('active');
+    els.btnPlayback.classList.remove('active');
+    els.sliderWrap.classList.add('hidden');
+  }
+  if (els.kitFilter) {
+    els.kitFilter.innerHTML = '<option value="all">All PNM Kits (58 SKUs)</option>';
+    state.kit = 'all';
+  }
+  await fetchState(true);
+}
+
+async function fetchVersions() {
+  if (state.versions) return;
+  try {
+    const r = await fetch(IS_STATIC ? '/data/versions.json' : '/api/versions');
+    if (r.ok) {
+      const m = await r.json();
+      syncVersionSelect(m);
+    }
+  } catch (e) {}
+}
+
 async function fetchState(force = false) {
-  const qs = new URLSearchParams({ mode: state.mode, refresh: force ? '1' : '0' });
-  const r = await fetch(`/api/rack-state?${qs.toString()}`);
-  const body = await r.json();
+  if (!state.versions) await fetchVersions();
+  let body;
+  if (IS_STATIC) {
+    const dayKey = state.mode.startsWith('day') ? state.mode : 'day0';
+    const r = await fetch(`/data/${state.rev}/${dayKey}.json`);
+    body = await r.json();
+  } else {
+    const qs = new URLSearchParams({ mode: state.mode, rev: state.rev, refresh: force ? '1' : '0' });
+    const r = await fetch(`/api/rack-state?${qs.toString()}`);
+    body = await r.json();
+    if (!state.versions && body.versions) syncVersionSelect(body.versions);
+  }
   state.data = body;
+  updateUrlRevParam();
+
+  if (!body.locations.some((l) => l.location_id === state.selectedLocId)) {
+    const pref = isLegacyLayout(body) ? 'R02-R01-L1' : 'Z1R2-R01-L1';
+    const found = body.locations.find((l) => l.location_id === pref) || body.locations[0];
+    if (found) state.selectedLocId = found.location_id;
+  }
 
   if (els.kitFilter.options.length <= 1 && body.meta?.pnm_kits) {
     for (const k of body.meta.pnm_kits) {
@@ -655,8 +948,11 @@ async function fetchState(force = false) {
 }
 
 // Event bindings
+els.versionSelect?.addEventListener('change', () => switchVersion(els.versionSelect.value));
+
 els.btnLive.addEventListener('click', () => {
-  state.mode = 'live';
+  if (els.btnLive.disabled) return;
+  state.mode = IS_STATIC ? 'day0' : 'live';
   els.btnLive.classList.add('active');
   els.btnPlayback.classList.remove('active');
   els.sliderWrap.classList.add('hidden');
@@ -717,7 +1013,7 @@ els.btnAdminSubmit.addEventListener('click', async () => {
     const r = await fetch('/api/admin/stage-day', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ day: Number(els.adminDay.value), pin: els.adminPin.value }),
+      body: JSON.stringify({ day: Number(els.adminDay.value), rev: state.rev, pin: els.adminPin.value }),
     });
     const res = await r.json();
     if (!r.ok) {
@@ -745,7 +1041,8 @@ function applyTheme(theme) {
     state.three.scene.background.setHex(isLight ? 0xe8eef7 : 0x090e17);
     state.three.floor.material.color.setHex(isLight ? 0xdbe4f0 : 0x111827);
   }
-  if (simCtrl) simCtrl.setTheme(next);
+  if (simCtrls.titan) simCtrls.titan.setTheme(next);
+  if (simCtrls.legacy_v9) simCtrls.legacy_v9.setTheme(next);
 }
 
 if (els.btnThemeToggle) {

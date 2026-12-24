@@ -521,7 +521,9 @@ export function buildStaticRacksFromData(sim, getData) {
       baysMap.get(bkey).push(loc);
     }
 
+    if (sim.rackGroup) sim.scene.remove(sim.rackGroup);
     const rackGroup = new THREE.Group();
+    sim.rackGroup = rackGroup;
     const stripeTex = makeFloorStripeTexture();
     const orangeUpright = new THREE.MeshStandardMaterial({ color: 0xea580c, metalness: 0.45, roughness: 0.45 });
     const greenUpright = new THREE.MeshStandardMaterial({ color: 0x16a34a, metalness: 0.45, roughness: 0.45 });
@@ -581,7 +583,9 @@ export function buildStaticRacksFromData(sim, getData) {
 
       const upMat = pose.colorHex === 0x16a34a ? greenUpright : orangeUpright;
       const frameH = (sample.frame_height_mm || 2700) / 1000 + 0.25;
-      const beamY = 1.85;
+      const beamY = (String(sample.row_line) === 'Z1R2' && Number(sample.l1_clear_mm) < 1800)
+        ? 1.50
+        : ((String(sample.row_line) === 'Z1R2' && Number(sample.l1_clear_mm) >= 2300) ? 2.38 : 1.85);
       const hx = wX / 2 - 0.05;
       const hz = wZ / 2 - 0.05;
 
